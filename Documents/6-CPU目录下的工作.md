@@ -1,0 +1,494 @@
+[TOC]
+
+# 概述
+
+```python
+mock_CPU/
+├── ALU/ COMB/ SEQ/ MEM/     # 四个部件包保持只读复用，本阶段零改动
+├── CPU/                     # 新目录：集成与控制
+│   ├── __init__.py
+│   ├── isa.py               # 指令集定义：编码格式、操作码表、助记符
+│   ├── control.py           # 控制器：操作码 → 控制信号；CMP/INC/DEC 在这里
+│   ├── cpu.py               # 整机：部件接线 + step()/run()（一拍一条指令）
+│   └── test_cpu.py          # 差分测试：程序执行结果对照 Python 计算
+```
+
+**规格和实现是两样东西**。isa.py 是“指令集手册”（纯数据：编码表、助记符），control.py 是“微架构”（怎么执行）。真实世界正是这样分的：x86 指令集手册由 Intel 出版，但同一套 ISA 被 Intel 和 AMD 用完全不同的微架构实现过。
+
+- isa.py 无依赖、可独立穷举测试（每个操作码编解码往返）
+- 阶段四的汇编器只需 import isa.py，不用拖上整个控制器
+- 将来想换实现（比如做多周期版 CPU），isa.py 可以一字不动
+
+
+
+
+
+
+
+## isa.py —— 定“语言”
+
+- **指令格式：统一双字节**——每条指令 = 操作码字节 + 操作数字节。取指固定读两字节、PC 固定 +2，控制器逻辑最简。代价是个别指令浪费一个字节（如 INC），但清晰度最佳；变长编码留作后续工作。
+- 操作码分配：
+
+```
+0x00-0x07  LDI Ri, imm     立即数装载
+0x08-0x0F  MOV Rd, Rs      寄存器间传送
+0x10-0x17  LD  Rd, [addr]  从内存读
+0x18-0x1F  ST  Rs, [addr]  往内存写
+
+0x20-0x57  ADD/SUB/AND/OR/XOR/MUL/CMP Rd,Rs（7 种运算 × 8 目标寄存器）
+0x58-0x77  INC/DEC/SHL/SHR Ri（4 种单目 × 8 寄存器）
+0x78-0x7F  JMP/JZ/JNZ/JC/JNC/JN/JNN/JV [target]（8 条绝对跳转）
+
+0xF0       HALT（停机）
+0xF8       预留：DIV（对齐史实——6502/Z80 均无硬件除法，将来扩展）
+```
+
+> **区段连续，译码即范围判断**：操作码空间按功能聚成连续区段，decode()依次比较区间即可分流；真实 CPU 的操作码空间同样按功能聚类（x86 的算术变体挤在固定区段）。
+>
+> 0x80-0xEF 整片留白——后来的新指令族全部落进这道缝
+>
+> （PUSH/POP 0x80、LDX/STX 0x90、ADC/SBB 0xA0、NOT/ROL/ROR 0xB0、JR 0xC8、CALL/RET 0xE0），首地图一次未动。
+
+- 附助记符常量和“助记符 → 机器码字节”的编码辅助函数，让测试程序可读（迷你汇编器的雏形，正式版在后续完成）。
+
+
+
+## control.py —— 定“指挥”
+
+- 核心是一张**操作码 → 控制信号表**：这条指令 ALU 做什么、结果写不写回 RF、要不要写 RAM、PC 下一拍来自 +2 还是跳转目标、要不要更新标志
+- **行为级实现（查找表），刻意不走门级**——理由与 DFF、RAM 相同：真实 CPU 的控制器本来就是微程序 ROM 或 PLA，查找表就是“微程序 ROM”的软件镜像；门级译码已经在 RF 寻址里体现过了，这里再搭一层属于错位
+- CMP/INC/DEC 的派生逻辑在此：CMP 调 `alu("SUB")` 取标志丢结果；INC/DEC 调 `alu("ADD"/"SUB", a, 1)`
+
+
+
+## cpu.py —— 定“整机”
+
+- 实例化五件套（Clock、PC、RF、RAM、标志位持有者），全部挂在同一 Clock下
+- `step()` 严格走时序纪律：① 取指（RAM 组合读两个字节）→ ② 译码（查控制表）→ ③ 执行（RF 组合读操作数 → ALU → `d()`/`write()` 声明写）→ ④ PC 声明下一拍（+2 或 load 目标）→ ⑤ `clk.tick()` 统一提交
+- 建模说明会写进 docstring：**“一拍一条指令”是对机器周期的抽象**——真机取指要多拍，我们的行为级 RAM 允许一拍内组合读两字节
+- `run()` 循环执行到 HALT 或指令数上限
+
+
+
+
+
+## test_cpu.py —— 定“证明”
+
+- 数据通路往返：LDI → MOV → ST → LD 的存取正确性
+- 每类指令的基本行为 + CMP/INC/DEC + 各种条件跳转的真假分支各走一遍
+- **循环程序差分**（重头戏）：累加 1..n、循环加法模拟乘法（随机操作数）、斐波那契——机器跑出的结果与 Python 直接算的对账
+- 边界：HALT、PC 回绕、同拍读写旧值语义在整机下依然成立
+
+
+
+
+
+# CPU目录下的具体工作
+
+## `__init__.py`
+
+CPU：集成与控制包（ISA → 控制器 → 整机）。
+
+
+
+## `isa.py`
+
+- 操作码按功能分段：0x0x 传送 / 0x2x 算逻 / 0x58 单目 / 0x78 跳转 / 0xF0 停机 / 0xF8 预留 DIV；24 种助记符
+- 八个 `I_*` 汇编辅助函数（助记符 → 两字节机器码）+ `decode`（译码回结构化字段）+ `disasm`（反汇编，供跟踪输出）
+
+| 区段                         | 公式                                | 例子                       |
+| ---------------------------- | ----------------------------------- | -------------------------- |
+| 0x00–0x07 LDI Ri, imm        | 0x00 \| rd，操作数字节=立即数       | LDI R3, #90 → [0x03, 0x5A] |
+| 0x08–0x0F MOV Rd, Rs         | 0x08 \| rd，操作数字节=Rs           | MOV R5, R0 → [0x0D, 0x00]  |
+| 0x10–0x17 LD Rd,[addr]       | 0x10 \| rd，操作数字节=地址         |                            |
+| 0x18–0x1F ST Rs,[addr]       | 0x18 \| rs，操作数字节=地址         |                            |
+| 0x20–0x57 算逻 7 种×8 寄存器 | 0x20 + (idx<<3) + rd，操作数字节=Rs | CMP R0,R1 → [0x50, 0x01]   |
+| 0x58–0x77 单目 4 种×8 寄存器 | 0x58 + (idx<<3) + r，操作数字节弃用 |                            |
+| 0x78–0x7F 跳转 8 种          | 0x78 \| cond，操作数字节=目标地址   |                            |
+| 0xF0 HALT / 0xF8 预留 DIV    |                                     |                            |
+
+注意算逻/单目区段用了**算术加法**而不是按位或。CMP 的 idx=6，`6<<3=48=0x30` 本身已含 0x20 那一位，再和基址 0x20 做“或”不会进位，编码就坍缩撞车（CMP 变 AND）。**根本原因是 decode 用减法还原（(op-0x20)>>3），所以 encode 必须用加法构造——编码与译码必须互为逆运算**。
+
+八个 `I_*` 函数各返回**恰好两个元素的列表**——这个约定让测试程序可以用 `+` 直接拼接：`isa.I_LDI(0,5) + isa.I_ALU("ADD",1,0) + isa.I_HALT()` 就是完整程序。所有寄存器参数都 `& 7` 截断，防止手滑把 LDI R9 编码成 MOV。`MNEMONICS` 元组是 24 个助记符的唯一权威清单，后面拿它和控制表对账。
+
+对于`decode`，它按区段顺序做范围判断，返回三元组 `(助记符, 寄存器, 其他字段)`。精髓在于**第三个字段是“多义的”**——含义随类别变化：LDI 是立即数、MOV/ALU 是源寄存器、LD/ST 是地址、跳转是目标、单目是 None。这样一层译码就覆盖全部 24 种指令，不用为每类写单独的解析器。区段之外的编码（含预留的 0xF8）**抛 ValueError 而不是静默跳过**——写错了程序要炸得响，这是调试友好的选择。
+
+对于`disasm`，它把两字节翻译回人类可读的一行（`LDI R3, #90`、`JNZ 0x42`），格式约定 `#`=立即数、`[]`=地址。它不参与执行，是 `cpu.run(trace=True)` 跟踪输出的原料。
+
+```python
+"""
+统一双字节指令：[操作码][操作数字节]。
+操作码按功能分段，寄存器编码进操作码低位（3 位，R0~R7）。
+编码约定：imm/addr/target 占满操作数字节；Rs 编码在操作数字节低 3 位。
+"""
+
+
+OP_HALT = 0xF0
+OP_DIV_RESERVED = 0xF8 # 预留：将来扩展除法
+#各类型指令的开始地址
+_LDI_BASE, _MOV_BASE, _LD_BASE, _ST_BASE = 0x00, 0x08, 0x10, 0x18
+_ALU_BASE, _UN_BASE, _JMP_BASE = 0x20, 0x58, 0x78
+
+ALU_OPS = ("ADD", "SUB", "AND", "OR", "XOR", "MUL", "CMP")
+UN_OPS = ("INC", "DEC", "SHL", "SHR")
+JUMPS = ("JMP", "JZ", "JNZ", "JC", "JNC", "JN", "JNN", "JV")
+MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("HALT",)
+
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_LDI(rd, imm):
+    return [_LDI_BASE | (rd & 7), imm & 0xFF]
+ 
+def I_MOV(rd, rs):
+    return [_MOV_BASE | (rd & 7), rs & 7]
+ 
+def I_LD(rd, addr):
+    return [_LD_BASE | (rd & 7), addr & 0xFF]
+ 
+def I_ST(rs, addr):
+    return [_ST_BASE | (rs & 7), addr & 0xFF]
+ 
+def I_ALU(name, rd, rs):
+    # return [_ALU_BASE | (ALU_OPS.index(name) << 3) | (rd & 7), rs & 7]
+    # 用加法而非按位或拼接：idx<<3 的高位可能与基址位重叠，或运算会踩踏
+	return [_ALU_BASE + (ALU_OPS.index(name) << 3) + (rd & 7), rs & 7]
+ 
+def I_UN(name, r):
+    # return [_UN_BASE | (UN_OPS.index(name) << 3) | (r & 7), 0]
+     return [_UN_BASE + (UN_OPS.index(name) << 3) + (r & 7), 0]
+ 
+def I_JMP(name, target):
+    return [_JMP_BASE | JUMPS.index(name), target & 0xFF]
+ 
+def I_HALT():
+    return [OP_HALT, 0]
+
+
+
+# ---------- 译码：机器码 → 结构化字段 ----------
+def decode(op, arg):
+    """(操作码, 操作数字节) → (助记符, 寄存器, 其他字段)。
+ 
+    其他字段的含义随类别变化：LDI=立即数，MOV=源寄存器，LD/ST=地址，
+    ALU=源寄存器，单目=None，跳转=目标地址，HALT=None。
+    非法操作码抛 ValueError。
+    """
+    if 0x00 <= op <= 0x07:
+        return "LDI", op & 7, arg & 0xFF
+    if 0x08 <= op <= 0x0F:
+        return "MOV", op & 7, arg & 7
+    if 0x10 <= op <= 0x17:
+        return "LD", op & 7, arg & 0xFF
+    if 0x18 <= op <= 0x1F:
+        return "ST", op & 7, arg & 0xFF
+    if _ALU_BASE <= op <= _ALU_BASE + len(ALU_OPS) * 8 - 1:
+        return ALU_OPS[(op - _ALU_BASE) >> 3], op & 7, arg & 7
+    if _UN_BASE <= op <= _UN_BASE + len(UN_OPS) * 8 - 1:
+        return UN_OPS[(op - _UN_BASE) >> 3], op & 7, None
+    if _JMP_BASE <= op <= 0x7F:
+        return JUMPS[op - _JMP_BASE], None, arg & 0xFF
+    if op == OP_HALT:
+        return "HALT", None, None
+    raise ValueError(f"非法操作码 0x{op:02X}")
+ 
+ 
+def disasm(op, arg):
+    """反汇编一行（调试/跟踪用）。"""
+    name, reg, other = decode(op, arg)
+    if name == "LDI":
+        return f"LDI R{reg}, #{other}"
+    if name == "MOV":
+        return f"MOV R{reg}, R{other}"
+    if name == "LD":
+        return f"LD  R{reg}, [{other:#04x}]"
+    if name == "ST":
+        return f"ST  R{reg}, [{other:#04x}]"
+    if name in ALU_OPS:
+        return f"{name} R{reg}, R{other}"
+    if name in UN_OPS:
+        return f"{name} R{reg}"
+    if name in JUMPS:
+        return f"{name} {other:#04x}"
+    return "HALT"
+```
+
+若当初真用按位或，踩踏的远不止 CMP。两个家族的完整灾情：
+
+```
+ALU 家族：基址 0x20 = 0b0010_0000（只有 bit5）
+  ADD idx=0 → 0x00 不碰 bit5 → 安全（| 与 + 等价）
+  SUB idx=1 → 0x08 不碰 bit5 → 安全
+  AND idx=2 → 0x10 不碰 bit5 → 安全
+  OR  idx=3 → 0x18 不碰 bit5 → 安全
+  XOR idx=4 → 0x20 正是 bit5 → 0x20|0x20=0x20 → 塌进 ADD 的地盘
+  MUL idx=5 → 0x28 含 bit5  → 0x20|0x28=0x28 → 塌进 SUB 的地盘
+  CMP idx=6 → 0x30 含 bit5  → 0x20|0x30=0x30 → 塌进 AND 的地盘
+```
+
+```
+UN 家族：基址 0x58 = 0b0101_1000（bit6、bit4、bit3 已置位）——重灾区
+  INC idx=0 → 0x00 无位可碰 → 0x58+r ✓
+  DEC idx=1 → 0x08 就是 bit3   → 0x58|0x08 = 0x58 → 塌回 INC
+  SHL idx=2 → 0x10 就是 bit4   → 0x58|0x10 = 0x58 → 塌回 INC
+  SHR idx=3 → 0x18 就是 bit4+3 → 0x58|0x18 = 0x58 → 塌回 INC
+
+  四条指令若用 |，机器码全部相同——不是踩别人，是自家兄弟叠成一摞
+```
+
+定律：`|` 只置位、不进位——想置的位若已被基址占着，等于白置；`+` 会进位，位满了向上冲出新高地。字段区互不重叠时两者等价（LDI/MOV/JMP 至今安全地用 `|`），重叠时只有 `+` 是对的。这类缺陷的阴险处正在于此：对幸运的
+指令全对，只在位型重叠处精确爆炸——逐条手测容易漏网，全量编解码往返
+才是照妖镜。
+
+
+
+
+
+## `control.py`
+
+- 24 行“微程序表”：每条指令一行 namedtuple 控制信号（a_from / alu_op / b_from / dest / flags / jump），指令语义全部浓缩在这一张表里
+- 派生指令如约落地：**CMP = SUB 但 dest=None**（算完即丢、只留标志），**INC/DEC = B 端接常数 1 的 ADD/SUB**
+- `condition_met()` 组合判断 8 种跳转条件；验证了 `isa.MNEMONICS` 与 `control.MICROCODE` 两张表严格对齐（每个助记符都有控制信号）
+
+| 信号   | 回答的问题           | 取值                           |
+| ------ | -------------------- | ------------------------------ |
+| a_from | A 操作数从哪来       | IMM / MEM / RF_SELF / RF_OTHER |
+| alu_op | 要不要过 ALU、做哪种 | None=直通 / ADD/SUB/...        |
+| b_from | B 操作数从哪来       | ONE / RF_OTHER / None          |
+| dest   | 结果送到哪           | RF / MEM / None=丢弃           |
+| flags  | 更新标志位吗         | bool                           |
+| jump   | PC 下一拍怎么定      | None=+2 / 条件名 / "HALT"      |
+
+清楚这六个字段，就能用**同一套动作**执行任何指令。
+
+```python
+"""
+控制器：助记符 → 控制信号（"微程序 ROM"的软件镜像）。
+
+真实 CPU 的控制器是微程序 ROM 或 PLA 查表；本模块用一张查找表把每条指令翻译成统一的一组控制信号，cpu.step() 作为通用执行引擎消费它们——指令的全部"语义"浓缩在下表，一行就是一条指令。
+
+控制信号的含义：
+  a_from  A 操作数来源：IMM=操作数字节 / MEM=内存[操作数字节] 
+  /RF_SELF=操作码低 3 位指定的寄存器（读-改-写目的；ST 时为源寄存器）
+  /RF_OTHER=操作数字节指定的寄存器，占第二字节的后3位
+  alu_op  要做的 ALU 运算；None=数据直通（不经 ALU）
+  b_from  B 操作数来源：ONE=常数 1 / RF_OTHER=寄存器 / None=不用
+  dest    结果去向：RF=写回寄存器 / MEM=写内存 / None=丢弃（如 CMP）
+  flags   是否更新标志位
+  jump    跳转条件名；None=顺序执行（PC+2）；"HALT"=停机
+
+"""
+from collections import namedtuple
+ 
+Signals = namedtuple("Signals", "a_from alu_op b_from dest flags jump")
+ 
+MICROCODE = {
+    # ---- 数据传送：直通，不动标志 ----
+    "LDI": Signals("IMM",       None, None,      "RF",  False, None),
+    "MOV": Signals("RF_OTHER",  None, None,      "RF",  False, None),
+    "LD":  Signals("MEM",       None, None,      "RF",  False, None),
+    "ST":  Signals("RF_SELF",  None, None,      "MEM", False, None),
+    # ---- 算术逻辑：经 ALU，更新标志 ----
+    "ADD": Signals("RF_SELF", "ADD", "RF_OTHER", "RF", True, None),
+    "SUB": Signals("RF_SELF", "SUB", "RF_OTHER", "RF", True, None),
+    "AND": Signals("RF_SELF", "AND", "RF_OTHER", "RF", True, None),
+    "OR":  Signals("RF_SELF", "OR",  "RF_OTHER", "RF", True, None),
+    "XOR": Signals("RF_SELF", "XOR", "RF_OTHER", "RF", True, None),
+    "MUL": Signals("RF_SELF", "MUL", "RF_OTHER", "RF", True, None),
+    "CMP": Signals("RF_SELF", "SUB", "RF_OTHER", None, True, None),  # 减法不写回
+    # ---- 单目：派生指令（复用 ALU；INC/DEC 把常数 1 接到 B 端）----
+    "INC": Signals("RF_SELF", "ADD", "ONE", "RF", True, None),
+    "DEC": Signals("RF_SELF", "SUB", "ONE", "RF", True, None),
+    "SHL": Signals("RF_SELF", "SHL", None, "RF", True, None),
+    "SHR": Signals("RF_SELF", "SHR", None, "RF", True, None),
+    # ---- 跳转：无运算无写回，读当前标志定去留 ----
+    "JMP": Signals(None, None, None, None, False, "JMP"),
+    "JZ":  Signals(None, None, None, None, False, "JZ"),
+    "JNZ": Signals(None, None, None, None, False, "JNZ"),
+    "JC":  Signals(None, None, None, None, False, "JC"),
+    "JNC": Signals(None, None, None, None, False, "JNC"),
+    "JN":  Signals(None, None, None, None, False, "JN"),
+    "JNN": Signals(None, None, None, None, False, "JNN"),
+    "JV":  Signals(None, None, None, None, False, "JV"),
+    # ---- 停机：把时钟关掉 ----
+    "HALT": Signals(None, None, None, None, False, "HALT"),
+}
+ 
+ 
+def signals(name):
+    """查"微程序表"。未知指令抛 ValueError。"""
+    try:
+        return MICROCODE[name]
+    except KeyError:
+        raise ValueError(f"未知指令 {name}") from None
+ 
+ 
+def condition_met(cond, flags):
+    """跳转条件判断（组合逻辑）：flags 为当前标志位字典。"""
+    Z, N, C, V = flags["Z"], flags["N"], flags["C"], flags["V"]
+    return {
+        "JMP": True,
+        "JZ": Z == 1, "JNZ": Z == 0,
+        "JC": C == 1, "JNC": C == 0,
+        "JN": N == 1, "JNN": N == 0,
+        "JV": V == 1,
+    }[cond]
+ 
+```
+
+
+
+## `cpu.py`
+
+- 整机 = 五件套接线：Clock 挂 PC、寄存器堆、RAM 和**四颗 DFlipFlop 存标志位**（Z/N/C/V 也走时序纪律——只有标志类指令才 `d()` 它们）
+- `step()` 五步走：取指（组合读两字节）→ 译码 → 执行（`_pick_a`/`_pick_b` 按控制信号选操作数，ALU 或直通，`write()` 声明）→ PC 声明（顺序 +2 经 add8、跳转 load、HALT 停时钟）→ `clk.tick()` 统一提交
+- cpu.py 只用了各部件的公开接口
+
+```python
+"""
+8 位 CPU 整机：部件接线 + 一拍一条指令的执行引擎。
+"一拍"是对机器周期的抽象：取指、译码、执行、PC 更新在一拍内完成（行为级 RAM 允许一拍内组合读两个字节；真机每拍只能访存一次）。
+一拍内严格走时序纪律：读旧值 → 组合计算 → d()/write() 声明 →
+clk.tick() 统一提交——同拍一致性由结构保证。
+
+HALT 的语义是"停时钟"：仿真层布尔标志，不经时钟纪律。
+"""
+
+from ALU.alu import alu
+from ALU.full_adder import add8
+from SEQ.dff import DFlipFlop, Clock
+from SEQ.pc import ProgramCounter
+from SEQ.register_file import RegisterFile
+from MEM.ram import RAM
+from . import isa, control
+
+
+
+class CPU:
+    def __init__(self, program=None, base=0):
+        self.clk = Clock()
+        self.pc = ProgramCounter()
+        self.rf = RegisterFile()
+        self.ram = RAM()
+        self.flag_z, self.flag_n = DFlipFlop(), DFlipFlop()
+        self.flag_c, self.flag_v = DFlipFlop(), DFlipFlop()
+        self.halted = False
+        self.instr_count = 0
+        if program:
+            self.ram.load_program(program, base)
+        self.clk.attach(self.pc, self.rf, self.ram,
+                        self.flag_z, self.flag_n, self.flag_c, self.flag_v)
+ 
+    # ---- 状态观察（组合读） ----
+ 
+    def flags(self):
+        return {"Z": self.flag_z.q, "N": self.flag_n.q,
+                "C": self.flag_c.q, "V": self.flag_v.q}
+ 
+    def state(self):
+        """整机状态快照（调试/测试用）。"""
+        return {
+            "pc": self.pc.value,
+            "regs": [self.rf.read(i) for i in range(8)],
+            "flags": self.flags(),
+            "halted": self.halted,
+            "instrs": self.instr_count,
+        }
+ 
+    # ---- 执行 ----
+ 
+    def step(self):
+        """执行一条指令（取指→译码→执行→PC→统一提交）。已停机返回 False。"""
+        if self.halted:
+            return False
+        # ① 取指：组合读两个字节（统一双字节格式）
+        op = self.ram.read(self.pc.value)
+        arg = self.ram.read(self.pc.value + 1)
+        # ② 译码：ISA 字段 + 控制信号
+        name, reg, other = isa.decode(op, arg)
+        sig = control.signals(name)
+        # ③ 执行：取操作数 → ALU/直通 → 声明写
+        result, fl = self._pick_a(sig, reg, other), None
+        if sig.alu_op is not None:
+            b = self._pick_b(sig, other)
+            result, fl = alu(sig.alu_op, result, b)
+            if sig.flags:
+                self._stage_flags(fl)
+        if sig.dest == "RF":
+            self.rf.write(reg, result)
+        elif sig.dest == "MEM":
+            self.ram.write(other, result)
+        # ④ PC 下一拍：停机 / 跳转 / 顺序 +2（经加法器，255 回绕）
+        if sig.jump == "HALT":
+            self.halted = True
+            return False
+        elif sig.jump is not None and control.condition_met(sig.jump, self.flags()):
+            self.pc.load(other)
+        else:
+            nxt, _, _ = add8(self.pc.value, 2)
+            self.pc.load(nxt)
+        # ⑤ 统一提交
+        self.clk.tick()
+        self.instr_count += 1
+        return True
+ 
+    def run(self, max_instr=10000, trace=False):
+        """执行到 HALT 或指令数上限（防死循环）。返回 (执行指令数, 是否正常停机)。"""
+        n = 0
+        while n < max_instr:
+            if trace:
+                op = self.ram.read(self.pc.value)
+                arg = self.ram.read(self.pc.value + 1)
+                print(f"[{self.pc.value:3d}] {isa.disasm(op, arg):<15} "
+                      f"regs={[self.rf.read(i) for i in range(8)]} {self.flags()}")
+            if not self.step():
+                break
+            n += 1
+        return n, self.halted
+ 
+    # ---- 内部：操作数选择与标志登记 ----
+ 
+    def _pick_a(self, sig, reg, other):
+        if sig.a_from == "IMM":
+            return other
+        if sig.a_from == "MEM":
+            return self.ram.read(other)
+        if sig.a_from == "RF_SELF":
+            return self.rf.read(reg)
+        if sig.a_from == "RF_OTHER":
+            return self.rf.read(other & 7)
+        return None
+ 
+    def _pick_b(self, sig, other):
+        if sig.b_from == "ONE":
+            return 1
+        if sig.b_from == "RF_OTHER":
+            return self.rf.read(other & 7)
+        return 0
+ 
+    def _stage_flags(self, fl):
+        self.flag_z.d(fl["Z"])
+        self.flag_n.d(fl["N"])
+        self.flag_c.d(fl["C"])
+        self.flag_v.d(fl["V"])
+ 
+```
+
+
+
+
+
+## `test_cpu.py`
+
+CPU 行为测试，运行指令如下（在项目根目录下执行）：
+
+```bash
+python -m CPU.test_cpu
+```
+
+222项，验证方式：单指令 → 条件分支 → 循环程序差分
+
+- **ISA 层**：129 项全量编解码往返 + 两表对齐 + 非法操作码抛异常
+- **单指令层**：LDI/MOV/LD-ST 往返、ADD 回绕（1+255→0，Z=C=1）、SUB 借位、**CMP 不写回且标志跨 LDI 保持**、SHL/INC/DEC 组合、MUL 低字节+C 标志、PC 顺序推进与指令计数
+- **分支层**：“毒药指令”法——跳转正确则毒药不执行：JZ/JNZ、JNC/JC、JN、JV、JMP 真假分支全覆盖
+- **环差分层**：累加 1..n（n=1..12）、循环乘法（含 200×100 大循环）、斐波那契 k=1..13，全部与 Python 对账通过

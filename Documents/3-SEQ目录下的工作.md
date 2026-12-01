@@ -39,7 +39,7 @@ mock_CPU/
 
 
 
-# SEQ下的工作
+# SEQ目录下的具体工作
 
 ## dff.py【阶段一】
 
