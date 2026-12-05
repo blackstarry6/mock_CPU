@@ -123,6 +123,10 @@ _SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN(_n, r))
 _SIGS.update({name: (("target",), lambda t, _n=name: isa.I_JMP(_n, t))
               for name in isa.JUMPS})
 
+#新增的CALL/RET
+_SIGS["CALL"] = (("target",), isa.I_CALL)
+_SIGS["RET"] = ((), isa.I_RET)
+
 _SIGS["HALT"] = ((), isa.I_HALT)
  
 _LABEL_RE = re.compile(r"^([A-Za-z_]\w*)\s*:\s*(.*)$")
@@ -339,6 +343,34 @@ python -m ASM.asm ASM/example.asm --run   # 翻译 + 上机：带跟踪执行，
 
 
 
+## `sub_demo.asm`
+
+在CALL/RET 扩机阶段新增，递归求和 1..10
+
+```asm
+; 子程序演示：递归求和 1..n（硬件栈版）
+; 运行：python -m ASM.asm ASM/sub_demo.asm --run
+        LDI R0, #10         ; n = 10
+        LDI R1, #0          ; 结果累加器
+        LDI R5, #0          ; 常数 0
+        CALL sum            ; R1 = 1+2+...+10 = 55
+        ST  R1, [0x80]      ; 结果存入内存
+        HALT
+ 
+sum:                        ; sum(n)：下降前先累加，n==0 直达 RET
+        CMP R0, R5
+        JZ  done
+        ADD R1, R0
+        DEC R0
+        CALL sum            ; 递归：每层返回地址自动压栈
+done:
+        RET                 ; 逐层弹栈回家
+```
+
+
+
+
+
 ## `test_asm.py`
 
 汇编器 行为测试，运行指令如下（在项目根目录下执行）：
@@ -358,7 +390,7 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 | 错误用例     | 九类错误全部带行号地炸（含“错误含行号”专项）            | 9      |
 | 端到端       | 阶乘汇编→上机→120 ✓；累加+存取数据区+[msg] 标号寻址     | 6      |
 
-
+增 CALL/RET 编码差分和“汇编文本写递归”的端到端，**+9 ，总断言达到161项**。
 
 
 

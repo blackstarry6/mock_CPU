@@ -492,3 +492,150 @@ python -m CPU.test_cpu
 - **单指令层**：LDI/MOV/LD-ST 往返、ADD 回绕（1+255→0，Z=C=1）、SUB 借位、**CMP 不写回且标志跨 LDI 保持**、SHL/INC/DEC 组合、MUL 低字节+C 标志、PC 顺序推进与指令计数
 - **分支层**：“毒药指令”法——跳转正确则毒药不执行：JZ/JNZ、JNC/JC、JN、JV、JMP 真假分支全覆盖
 - **环差分层**：累加 1..n（n=1..12）、循环乘法（含 200×100 大循环）、斐波那契 k=1..13，全部与 Python 对账通过
+
+
+
+
+
+
+
+# CALL/RET更新
+
+## loop 与CALL
+
+`JNZ loop` 和 `CALL` 表面都像“跳过去”，但解决的是**两个不同的问题**：
+
+|            | 循环（JNZ loop）                                     | 子程序（CALL/RET）                                           |
+| ---------- | ---------------------------------------------------- | ------------------------------------------------------------ |
+| 场景       | 同一段代码原地转圈，转完继续往下走                   | 同一段代码从程序里多个不同位置被使用                         |
+| 关键差异   | 跳转不需要回来——循环是跳回上方、顺流再下来，路径单向 | 跳走后必须回到各自的出发点——A 处调用完回 A 后面，B 处调用完回 B 后面 |
+| JMP 的死穴 | 不构成问题                                           | JMP 是单程票，不记得自己从哪来，无法返回                     |
+
+
+
+## CALL/RET 的具体实现
+
+需要三样东西：**一颗栈指针寄存器 SP、一段约定为栈的内存区、两条新指令**。栈约定从 0xFF 向下生长。核心是两个对称操作：
+
+```
+PUSH（压栈）：SP 先减 1，再把值写进 mem[SP]        ← 后进的放在更上面
+POP （弹栈）：从 mem[SP] 读出值，SP 再加 1          ← 后进先出（LIFO）
+
+CALL target 的执行（一拍内）：
+  ① 计算返回地址 = PC + 2（CALL 自己的下一条指令地址）
+  ② PUSH 返回地址
+  ③ 装载 PC = target        ← "去，但先留下回家的路"
+
+RET 的执行：
+  ① PC = POP()          ← "沿记下的路回家"
+```
+
+
+
+
+
+## 具体更新
+
+### `isa.py`
+
+**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+0xE0       CALL [target]       调用子程序（返回地址压栈）
+0xE1       RET                 返回（弹出返回地址装回 PC）
+"""
+OP_CALL, OP_RET = 0xE0, 0xE1  # 子程序：调用 / 返回
+
+#MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("HALT",)
+MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("CALL", "RET", "HALT")
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_CALL(target):
+    return [OP_CALL, target & 0xFF]
+ 
+def I_RET():
+    return [OP_RET, 0]
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if op == OP_CALL:
+    return "CALL", None, arg & 0xFF
+if op == OP_RET:
+    return "RET", None, None
+
+
+#在disasm函数内，反汇编
+if name == "CALL":
+    return f"CALL {other:#04x}"
+if name == "RET":
+    return "RET"
+```
+
+
+
+### `control.py`
+
+control.py 加两行微码（jump 字段的哨兵值方案）
+
+```python
+"""
+  //jump    跳转条件名；None=顺序执行（PC+2）；"HALT"=停机
+  jump    PC 下一拍：None=顺序 +2 / 条件名 / "CALL"=压返回地址并跳 /
+          "RET"=弹返回地址 / "HALT"=停机
+"""
+
+# ---- 子程序：CALL 压返回地址并跳，RET 弹回（硬件栈，6502 JSR/RTS 同构）----
+    "CALL": Signals(None, None, None, None, False, "CALL"),
+    "RET":  Signals(None, None, None, None, False, "RET"),
+```
+
+
+
+### `cpu.py`
+
+cpu.py 接 SP 栈：
+
+```python
+"""
+硬件栈（CALL/RET 用）：SP 是普通 8 位寄存器，空栈时 SP=0；PUSH 即"SP 先减 1（经减法器，回绕）、再写 mem[SP]"，POP 即"先读 mem[SP]、SP 再加 1"——栈从 0xFF 向下生长。栈溢出无保护（与真实 8 位机一致）。
+ 
+"""
+
+#from ALU.full_adder import add8
+from ALU.full_adder import add8, sub8
+from SEQ.register import Register
+
+
+self.sp = Register("SP", init=0)          # 栈指针：空栈=0，回绕生长到 0xFF
+    
+    
+#self.clk.attach(self.pc, self.rf, self.ram,
+self.clk.attach(self.pc, self.rf, self.ram, self.sp,
+
+                
+ "sp": self.sp.value,
+ 
+                
+    # ④ PC 下一拍：停机 / 子程序 / 跳转 / 顺序 +2（经加法器，255 回绕）
+        elif sig.jump == "CALL":
+            ret, _, _ = add8(self.pc.value, 2)        # 返回地址 = CALL 的下一条
+            sp_new, _, _ = sub8(self.sp.value, 1)     # SP-1（0 回绕到 0xFF）
+            self.ram.write(sp_new, ret)               # 声明压栈
+            self.sp.d(sp_new)                         # 声明栈指针前移
+            self.pc.load(other)                       # 声明跳入子程序
+        elif sig.jump == "RET":
+            ret = self.ram.read(self.sp.value)        # 组合读当前栈顶（旧值）
+            sp_new, _, _ = add8(self.sp.value, 1)     # SP+1
+            self.sp.d(sp_new)
+            self.pc.load(ret)                         # 沿记下的路回家
+```
+
+> 后注：SP 初始值后在“端口/栈分家”一站改为 0xFC（0xFC-0xFF 成为 I/O 阁楼，栈改从 0xFB 向下）；PUSH/POP 在下一站才升格为指令（0x80/0x88）——本章它们还是 CALL/RET 专用的栈机制。
+
+
+
+### `test_cpu.py`
+
+**测试（+14 项断言）**：test_cpu 新增子程序组四层——基本调用（返回点正确性）、**同一子程序两处调用各回各家**、**嵌套 A→B→C 三层返回地址 LIFO 解开**（每层用“内层返回后的存数动作”证明自己活着）、**递归求和**（n=1/5/10/50，最深 50 层栈，SP 全程归零验证）
+
