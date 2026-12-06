@@ -127,6 +127,10 @@ _SIGS.update({name: (("target",), lambda t, _n=name: isa.I_JMP(_n, t))
 _SIGS["CALL"] = (("target",), isa.I_CALL)
 _SIGS["RET"] = ((), isa.I_RET)
 
+#新增PUSH/POP
+_SIGS["PUSH"] = (("reg",), isa.I_PUSH)
+_SIGS["POP"] = (("reg",), isa.I_POP)
+
 _SIGS["HALT"] = ((), isa.I_HALT)
  
 _LABEL_RE = re.compile(r"^([A-Za-z_]\w*)\s*:\s*(.*)$")
@@ -369,6 +373,30 @@ done:
 
 
 
+## `pushpop_demo.asm`
+
+```asm
+; PUSH/POP 演示：定义直译版阶乘（乘法在递归返回之后）
+; 对照 fifth/fact 讨论里"算出 0"的失败版——两个 PUSH/POP 正是救命的差异
+; 运行：python -m ASM.asm ASM/pushpop_demo.asm --run
+        LDI R5, #0          ; 常数 0
+        LDI R0, #5          ; n = 5
+        LDI R1, #1          ; 累乘器
+        CALL fact
+        HALT                ; 期望 R1 = 120
+ 
+fact:
+        CMP  R0, R5         ; n == 0？
+        JZ   done
+        PUSH R0             ; ★ 存本层 n（递归会毁掉它）
+        DEC  R0
+        CALL fact           ; 先算 fact(n-1)
+        POP  R0             ; ★ 取回本层 n
+        MUL  R1, R0         ; 再乘——此刻 R0 是完璧归赵的本层 n
+done:   RET
+ 
+```
+
 
 
 ## `test_asm.py`
@@ -392,5 +420,5 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 
 增 CALL/RET 编码差分和“汇编文本写递归”的端到端，**+9 ，总断言达到161项**。
 
-
+增PUSH/POP测试，**+19 ，总断言达到180项**。
 

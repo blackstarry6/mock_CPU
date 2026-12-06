@@ -499,9 +499,43 @@ python -m CPU.test_cpu
 
 
 
-# CALL/RET更新
 
-## loop 与CALL
+
+# 指令集的扩展
+
+主要分为这些扩展：
+| 站          | 表面（+N 条） | 实质（解锁的能力）       | 之前做不到的事                                               |
+| ----------- | ------------- | ------------------------ | ------------------------------------------------------------ |
+| CALL/RET    | +2            | 子程序与调用栈           | 程序从"一串指令"变成有层次的结构；递归、程序库、微 ABI 全在后面排队 |
+| PUSH/POP    | +2            | 栈向用户开放             | 现场保存/恢复——栈从 CALL 的私有机制变成通用工具（也预演了未来的中断现场） |
+| LDX/STX     | +2            | 指针/变址成为一等公民    | 数组遍历、间接访问——自修改代码正式退役（sixth_v2 差分送别，IBM 704 时刻） |
+| ADC/SBB     | +2            | 任意精度算术             | 进位跨指令接力，8 位墙在数学上被推倒（fourth 的 256 位链）   |
+| NOT/ROL/ROR | +3            | 位级数据操作             | 穿 C 旋转让多字节数能整体移位                                |
+| JR 族       | +8            | 代码可搬家（控制流半边） | 绑定时机从翻译时推到执行时，PIC 故事开篇                     |
+
+这六站没有一站是“看着操作码有空位就补一条”——每一条都是**被程序逼出来的**：
+
+- CALL/RET ← sub_demo 要递归求和；
+- PUSH/POP ← fib 的两次递归需要保存寄存器；
+- LDX/STX ← munch 填表填到 547 条指令，手疼了；
+- ADC/SBB ← 多字节加法展开链 4N+5 条，扛不住了；
+- JR ← 块状 imp 想搬家搬不动。
+
+| 站             | 新增指令      | 落位段           | 条数 |
+| -------------- | ------------- | ---------------- | ---- |
+| 整机站（起点） | 24 条基本盘   | 0x00-0x7F + 0xF0 | 24   |
+| CALL/RET       | +CALL/RET     | 0xE0/0xE1        | 26   |
+| PUSH/POP       | +PUSH/POP     | 0x80/0x88        | 28   |
+| LDX/STX        | +LDX/STX      | 0x90/0x98        | 30   |
+| ADC/SBB        | +ADC/SBB      | 0xA0/0xA8        | 32   |
+| NOT/ROL/ROR    | +NOT/ROL/ROR  | 0xB0/B8/C0       | 35   |
+| JR 族          | +8 条相对跳转 | 0xC8-0xCF        | 43   |
+
+
+
+## CALL/RET的更新
+
+### loop 与CALL
 
 `JNZ loop` 和 `CALL` 表面都像“跳过去”，但解决的是**两个不同的问题**：
 
@@ -513,7 +547,7 @@ python -m CPU.test_cpu
 
 
 
-## CALL/RET 的具体实现
+### CALL/RET 的具体实现
 
 需要三样东西：**一颗栈指针寄存器 SP、一段约定为栈的内存区、两条新指令**。栈约定从 0xFF 向下生长。核心是两个对称操作：
 
@@ -534,9 +568,9 @@ RET 的执行：
 
 
 
-## 具体更新
+### 相关文件的更新
 
-### `isa.py`
+#### `isa.py`
 
 **三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
 
@@ -574,7 +608,7 @@ if name == "RET":
 
 
 
-### `control.py`
+#### `control.py`
 
 control.py 加两行微码（jump 字段的哨兵值方案）
 
@@ -592,7 +626,7 @@ control.py 加两行微码（jump 字段的哨兵值方案）
 
 
 
-### `cpu.py`
+#### `cpu.py`
 
 cpu.py 接 SP 栈：
 
@@ -635,7 +669,161 @@ self.clk.attach(self.pc, self.rf, self.ram, self.sp,
 
 
 
-### `test_cpu.py`
+#### `test_cpu.py`
 
-**测试（+14 项断言）**：test_cpu 新增子程序组四层——基本调用（返回点正确性）、**同一子程序两处调用各回各家**、**嵌套 A→B→C 三层返回地址 LIFO 解开**（每层用“内层返回后的存数动作”证明自己活着）、**递归求和**（n=1/5/10/50，最深 50 层栈，SP 全程归零验证）
+**测试（+14 项断言）**：test_cpu 新增子程序组四层——基本调用（返回点正确性）、**同一子程序两处调用各回各家**、**嵌套 A→B→C 三层返回地址 LIFO 解开**（每层用“内层返回后的存数动作”证明自己活着）、**递归求和**（n=1/5/10/50，最深 50 层栈，SP 全程归零验证）。**总断言达到236项**。
 
+
+
+
+
+
+
+## PUSH/POP的更新
+
+### PUSH/POP 和 CALL/RET 的分工
+
+**它们操作的是同一个栈，存的却是两种东西**：
+
+|              | CALL / RET                    | PUSH / POP                         |
+| ------------ | ----------------------------- | ---------------------------------- |
+| 栈里存什么   | 返回地址（硬件自动算的 PC+2） | 数据（你指定的某个寄存器的值）     |
+| 谁决定存什么 | 硬件自动，程序员无感          | 程序员手动指定                     |
+| 回答的问题   | “回哪儿”（控制流）            | “走开期间别弄丢我的东西”（数据流） |
+| 类比         | 出门前往口袋塞一张“家庭住址”  | 出门前往寄存处存行李               |
+
+为什么单有CALL/RET 不够，这是因为寄存器是全体递归层共享的。这台机器只有 8 个寄存器，**所有递归层共用同一套**。CALL 自动保存的只有返回地址——它**不会**替你保存寄存器里的数据。
+
+以阶乘 `n! = n × (n−1)!` 现场演示为例。阶乘的乘法必须发生在递归返回**之后**，所以本层的 `n` 必须“活过”那次 CALL：
+
+```
+fact(3)：R0=3，打算返回后乘 3……
+  CALL fact → fact(2)：R0=2（★ 3 没了！被覆盖）
+    CALL fact → fact(1)：R0=1（★ 2 没了）
+      CALL fact → fact(0)：返回 1
+    fact(1) 恢复，想乘 1——可 R0 现在是 0，它的 1 早被深层毁了
+  fact(2) 恢复，想乘 2——R0 早就不是 2 了
+```
+
+**每一层都在用同一口锅，inner 一动 outer 的菜就没了。** CALL/RET 对此无能为力——它只管路牌，不管行李。
+
+PUSH/POP 的救法：
+
+```asm
+fact:                       ; 约定：进 R0=n，出 R1=结果
+    CMP  R0, R5             ; R5=常数0：n==0？
+    JZ   base
+    PUSH R0                 ; ★ 存行李：本层的 n 进栈（递归会毁掉它）
+    DEC  R0
+    CALL fact               ;   算 fact(n−1)，深层随便折腾 R0
+    POP  R0                 ; ★ 取行李：本层的 n 完璧归赵
+    MUL  R1, R0             ;   R1 = fact(n−1) × n
+    RET
+base:
+    LDI  R1, #1             ; 0! = 1
+    RET
+```
+
+栈在 fact(3) 期间的纵切面：一路压 `[3, 2, 1]`（数据）夹着返回地址，触底后逐层弹回——**每层拿回的正好是自己那份 n**，因为 LIFO 顺序和调用展开顺序天然互逆。这套“入口 PUSH、出口 POP”的包裹，就是真实编译器所谓**函数序言/尾声**（prologue/epilogue）的雏形——x86 的栈帧保存被调用者寄存器干的就是这件事。
+
+
+
+### PUSH/POP的具体实现
+
+| 文件       | 改动                                                         |
+| ---------- | ------------------------------------------------------------ |
+| isa.py     | 操作码：PUSH = 0x80+rd、POP = 0x88+rd（各 8 个，寄存器编码进低 3 位，延续全机字段惯例；0x80-0x8F 区段空闲）+ I_PUSH/I_POP 编码、decode/disasm/MNEMONICS |
+| control.py | 两行微码：PUSH 用 dest="PUSH" 哨兵（值经 RF_SELF 取到后不写内存地址、改压栈）；POP 用 a_from="POP" 哨兵（取操作数这一步本身就是弹栈）——复用现有“取数→送结果”流水线，只换数据源和去向 |
+| cpu.py     | 两个小分支，复用 CALL/RET 已写好的栈原语（sub8(sp,1) + ram.write + sp.d / 反向），约 10 行 |
+| asm.py     | 签名表两行："PUSH": (("reg",), isa.I_PUSH) 等                |
+| 测试       | PUSH/POP 往返与 LIFO 顺序；“内层毁 R0、外层找回”的保存-恢复场景；阶乘递归差分（n=0~7 对照 Python，这是验收重头戏）；test_asm 端到端用汇编文本写阶乘 |
+
+
+
+
+
+### 相关文件的更新
+
+#### `isa.py`
+
+还是**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+    0x80-0x87  PUSH Ri                  压栈（SP-1 后写入）
+    0x88-0x8F  POP Ri                   弹栈（读出后 SP+1）
+"""
+_PUSH_BASE, _POP_BASE = 0x80, 0x88
+
+#MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("CALL", "RET", "HALT")
+MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT")
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_PUSH(rd):
+    return [_PUSH_BASE | (rd & 7), 0]
+ 
+def I_POP(rd):
+    return [_POP_BASE | (rd & 7), 0]
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if _PUSH_BASE <= op <= _PUSH_BASE + 7:
+    return "PUSH", op & 7, None
+if _POP_BASE <= op <= _POP_BASE + 7:
+    return "POP", op & 7, None
+
+#在disasm函数内，反汇编
+if name == "PUSH":
+    return f"PUSH R{reg}"
+if name == "POP":
+    return f"POP R{reg}"
+```
+
+
+
+#### `control.py`
+
+control.py 加 两行微码（`dest="PUSH"` / `a_from="POP"` 哨兵复用现有流水线）
+
+```python
+"""
+控制信号的含义：
+  a_from  A 操作数来源：IMM=操作数字节 / MEM=内存[操作数字节] /
+          RF_SELF=操作码低 3 位指定的寄存器（读-改-写目的；ST 时为源寄存器）/
+          RF_OTHER=操作数字节指定的寄存器 / POP=弹栈（取数即弹栈）
+
+
+  dest    结果去向：RF=写回寄存器 / MEM=写内存 / PUSH=压栈（写即压栈）/
+          None=丢弃（如 CMP）
+"""
+
+    # ---- 栈数据操作：PUSH/POP（保存/恢复现场，序言尾声的雏形）----
+    "PUSH": Signals("RF_SELF", None, None, "PUSH", False, None),
+    "POP":  Signals("POP",     None, None, "RF",   False, None),
+```
+
+
+
+#### `cpu.py`
+
+两个分支：
+
+```python
+
+        elif sig.dest == "PUSH":          # 压栈即写：声明 SP-1 并写新栈顶
+            sp_new = sub8(self.sp.value, 1)[0]
+            self.ram.write(sp_new, result)
+            self.sp.d(sp_new)
+ 
+                
+        if sig.a_from == "POP":           # 弹栈即取数：读旧栈顶，声明 SP+1
+            value = self.ram.read(self.sp.value)
+            self.sp.d(add8(self.sp.value, 1)[0])
+            return value
+```
+
+
+
+#### `test_cpu.py`
+
+**测试（+36 项断言），总断言达到272项**。
