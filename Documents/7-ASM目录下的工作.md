@@ -131,6 +131,10 @@ _SIGS["RET"] = ((), isa.I_RET)
 _SIGS["PUSH"] = (("reg",), isa.I_PUSH)
 _SIGS["POP"] = (("reg",), isa.I_POP)
 
+#新增LDX/STX
+_SIGS["LDX"] = (("reg", "reg"), isa.I_LDX)
+_SIGS["STX"] = (("reg", "reg"), isa.I_STX)
+
 _SIGS["HALT"] = ((), isa.I_HALT)
  
 _LABEL_RE = re.compile(r"^([A-Za-z_]\w*)\s*:\s*(.*)$")
@@ -421,4 +425,6 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 增 CALL/RET 编码差分和“汇编文本写递归”的端到端，**+9 ，总断言达到161项**。
 
 增PUSH/POP测试，**+19 ，总断言达到180项**。
+
+增LDX/STX测试， **+34，总断言达到214项。**
 

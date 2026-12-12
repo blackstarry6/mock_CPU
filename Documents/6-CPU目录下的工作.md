@@ -783,7 +783,7 @@ if name == "POP":
 
 #### `control.py`
 
-control.py 加 两行微码（`dest="PUSH"` / `a_from="POP"` 哨兵复用现有流水线）
+control.py 加两行微码（`a_from="REG_IND"` / `dest="MEM_IND"` 哨兵——入口/出口各重定向一个）。
 
 ```python
 """
@@ -827,3 +827,123 @@ control.py 加 两行微码（`dest="PUSH"` / `a_from="POP"` 哨兵复用现有�
 #### `test_cpu.py`
 
 **测试（+36 项断言），总断言达到272项**。
+
+
+
+
+
+
+
+## LDX/STX的更新
+
+**寄存器间接寻址**（`mem[R6] ← R3` 这种，中间人是寄存器堆）。
+
+```asm
+;（Load indirect，X 表 eXtended/间接）
+LDX Rd, Rn    ; 读间接：Rd ← mem[ Rn 的内容 ]
+STX Rs, Rn    ; 写间接：mem[ Rn 的内容 ] ← Rs
+```
+
+两条指令都要编码**两个寄存器**（数据寄存器 + 指针寄存器），照搬 MOV 的成熟布局——**数据寄存器进操作码低 3 位，指针寄存器进操作数字节**：
+
+```
+LDX Rd, Rn  →  [0x90 | rd,  rn]     占 0x90-0x97
+STX Rs, Rn  →  [0x98 | rs,  rn]     占 0x98-0x9F
+```
+
+不改 `Signals` 结构，只在现有字段加两个值：
+
+```python
+"LDX": Signals("REG_IND", None, None, "RF",      False, None),
+"STX": Signals("RF_SELF", None, None, "MEM_IND", False, None),
+```
+
+对照 PUSH/POP 的先例就明白这是同一招：**PUSH 重定向出口（dest="PUSH"），POP 重定向入口（a_from="POP"）；这次 LDX 重定向入口（数据不从 IMM/MEM/RF 来，从"寄存器指着的内存格"来），STX 重定向出口（写进"寄存器指着的内存格"）**。
+
+
+
+
+
+### 相关文件的更新
+
+#### `isa.py`
+
+还是**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+    0x90-0x97  LDX Rd, [Rn]         读间接：Rd ← mem[Rn 的内容]
+    0x98-0x9F  STX Rs, [Rn]         写间接：mem[Rn 的内容] ← Rs
+"""
+_LDX_BASE, _STX_BASE = 0x90, 0x98
+
+#MNEMONICS = ("LDI", "MOV", "LD", "ST") + ALU_OPS + UN_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT")
+MNEMONICS = ("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + UN_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT")
+
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_LDX(rd, rn):
+    return [_LDX_BASE | (rd & 7), rn & 7]
+ 
+def I_STX(rs, rn):
+    return [_STX_BASE | (rs & 7), rn & 7]
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if _LDX_BASE <= op <= _LDX_BASE + 7:
+    return "LDX", op & 7, arg & 7
+if _STX_BASE <= op <= _STX_BASE + 7:
+    return "STX", op & 7, arg & 7
+
+#在disasm函数内，反汇编
+if name == "LDX":
+    return f"LDX R{reg}, [R{other}]"
+if name == "STX":
+    return f"STX R{reg}, [R{other}]"
+```
+
+
+
+#### `control.py`
+
+control.py 加两行微码（`a_from="REG_IND"` / `dest="MEM_IND"` 哨兵——入口/出口各重定向一个）。
+
+```python
+"""
+控制信号的含义：
+  a_from  A 操作数来源：IMM=操作数字节 / MEM=内存[操作数字节] /
+          RF_SELF=操作码低 3 位指定的寄存器（读-改-写目的；ST 时为源寄存器）/
+          RF_OTHER=操作数字节指定的寄存器 / POP=弹栈（取数即弹栈）/
+          REG_IND=内存[指针寄存器]（操作数字节指定指针寄存器——寄存器间接读）
+
+
+  dest    结果去向：RF=写回寄存器 / MEM=写内存 / PUSH=压栈（写即压栈）/
+           MEM_IND=写内存[指针寄存器]（寄存器间接写）/ None=丢弃（如 CMP）
+"""
+
+    # ---- 寄存器间接寻址：地址来自指针寄存器（自修改代码的硬件替代）----
+    "LDX": Signals("REG_IND", None, None, "RF",      False, None),
+    "STX": Signals("RF_SELF", None, None, "MEM_IND", False, None),
+```
+
+
+
+#### `cpu.py`
+
+两个分支：
+
+```python
+        elif sig.dest == "MEM_IND":       # 寄存器间接写：读指针寄存器 → 当地址
+            self.ram.write(self.rf.read(other & 7), result)
+ 
+                
+        if sig.a_from == "REG_IND":       # 寄存器间接读：读指针寄存器 → 当地址
+            return self.ram.read(self.rf.read(other & 7))
+```
+
+
+
+#### `test_cpu.py`
+
+**测试（+40项断言），总断言达到312项**。
+
