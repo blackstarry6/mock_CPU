@@ -116,6 +116,10 @@ _SIGS = {
 # 7 条算逻指令一行生成
 _SIGS.update({name: (("reg", "reg"), lambda r, s, _n=name: isa.I_ALU(_n, r, s))
               for name in isa.ALU_OPS})
+
+_SIGS["ADC"] = (("reg", "reg"), isa.I_ADC)   # 带进位加减：独立编码段 0xA0/0xA8
+_SIGS["SBB"] = (("reg", "reg"), isa.I_SBB)
+
 # 4 条单目指令一行生成
 _SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN(_n, r))
               for name in isa.UN_OPS})
@@ -427,4 +431,6 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 增PUSH/POP测试，**+19 ，总断言达到180项**。
 
 增LDX/STX测试， **+34，总断言达到214项。**
+
+增ADC /SBB测试，**+22，总断言达到236项。**
 

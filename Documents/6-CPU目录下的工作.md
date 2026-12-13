@@ -947,3 +947,210 @@ control.py 加两行微码（`a_from="REG_IND"` / `dest="MEM_IND"` 哨兵——�
 
 **测试（+40项断言），总断言达到312项**。
 
+
+
+
+
+## ADC/SBB的更新
+
+### 基本介绍
+
+**ADC（ADd with Carry，带进位加法）**：`Rd = Rd + Rs + C` 。
+
+**SBB（SuBtract with Borrow，带借位减法）**：`Rd = Rd − Rs − 借位`。
+
+它们只为一个存在理由：**进位要跨字节传递，但每条 ADD/SUB 都会覆盖 C 标**。
+
+### 硬件视角
+
+**ADC 根本不是新电路**，回看 `full_adder.py`：
+
+- 减法已经是“带进位输入的加法器”：`sub8 = a + ~b + 1`（`full_adder.py`）——那个 `+1` 就是 cin。
+- `add8(a, b, cin=0)` 的进位输入端口**从 Stage 1 就存在**（`full_adder.py`），只是一直没人往里接东西。
+
+所以 ADD / SUB / ADC / SBB 共用**同一个加法器**，区别只是 cin 前面一个 3 选 1 选择器接谁。
+
+一个 mux 就是 ADC/SBB 的全部硬件成本——所以 3510 个晶体管的 6502 都配得起。
+
+史实：**6502 干脆没有 SUB 指令**，只有 SBC，普通减法 = 先 `SEC`（置 C=1）再 SBC——因为“SUB 就是 cin 焊死在 1 的 SBC”。
+
+### 和ADD/SUB的对比
+
+| 指令 | cin 选择    | 实际计算                  |
+| ---- | ----------- | ------------------------- |
+| ADD  | 接地（0）   | a + b                     |
+| SUB  | 接电源（1） | a + ~b + 1 = a − b        |
+| ADC  | 接 C 标志   | a + b + C                 |
+| SBB  | 接 C 标志   | a + ~b + C = a − b − 借位 |
+
+
+
+
+
+### 相关文件的更新
+
+#### `full_adder.py`
+
+```python
+def sub8(a, b, cin=1):
+    """8 位减法：a + ~b + cin = a − b − (1−cin) → (差, C, c6)。
+        cin=1 即普通减法（SUB 把进位输入焊死在 1）；cin 传 C 标志则是
+    SBB（带借位减）。C 为"借位取反"惯例：C=1 表示够减（无借位），
+    C=0 表示发生了借位——因此 SBB 的 cin 恰好等于 C 本身，无需取反
+    （x86 的 CF=1 表示借位，其 SBB 要取反：两派惯例的差异在此）。
+    """
+     b_not = [NOT(x) for x in to_bits(b)]
+     sum_bits, carries, co = ripple_add(to_bits(a), b_not, cin)
+     return from_bits(sum_bits), co, carries[-2]
+    
+
+```
+
+
+
+
+
+#### `alu.py`
+
+```python
+"""
+进位输入（cin）：加减法器天生带 cin 端口，控制器选择接 0（ADD）、
+接 1（SUB 补码的 +1）还是接 C 标志（ADC/SBB）——带进位指令不是
+新电路，是同一加减法器换一个进位来源。
+
+V — 有符号溢出，仅加减法有意义（含 ADC/SBB），其余恒为 0
+"""
+
+
+def alu_add(a, b, cin=0):
+    """ADD 与 ADC 共用同一加法器：cin=0 是 ADD，cin=C 标志是 ADC。"""
+    s, c, c6 = add8(a, b, cin)
+    return s, _mkflags(to_bits(s), c, XOR(c6, c))
+
+
+def alu_sub(a, b, cin=1):
+    """SUB 与 SBB 共用同一减法器：cin=1 是 SUB（补码的 +1），cin=C 是 SBB。"""
+    s, c, c6 = sub8(a, b, cin)
+    return s, _mkflags(to_bits(s), c, XOR(c6, c))
+
+
+def alu(op, a, b=0, cin=0):
+    """执行运算，返回 (结果, 标志位字典)。MUL 结果 16 位，其余 8 位。
+    输入自动截断到 8 位（对齐硬件：超出位宽的输入被忽略）。
+    cin 是进位输入端口：数据通路上只有加减法器有这根线（逻辑/移位/乘法没有进位输入），控制器用它区分 ADD/ADC、SUB/SBB。
+    不传 cin则用运算自己的默认（ADD=0 / SUB=1，即普通加减法的历史语义）。
+    """
+    if op in ("ADD", "SUB"):
+        if cin is None:
+            return OPS[op](a & MASK, b & MASK)
+        return OPS[op](a & MASK, b & MASK, cin)
+    return OPS[op](a & MASK, b & MASK)
+
+```
+
+> 后注：本章快照定格于 ADC/SBB 站。后来位操作站的 ROL/ROR 也加入了 cin 分发行（穿 C 旋转）；“INC/DEC 保 C”一站把其 flags 改为 "ZN"——两处都是后续演化，非本章笔误。
+
+
+
+#### `isa.py`
+
+还是**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+    0xA0-0xA7  ADC Rd, Rs           带进位加：Rd ← Rd+Rs+C（多字节加法链）
+    0xA8-0xAF  SBB Rd, Rs           带借位减：Rd ← Rd−Rs−借位（cin=C）
+"""
+_ADC_BASE, _SBB_BASE = 0xA0, 0xA8     # 填操作码空洞：不动既有编码
+
+CARRY_OPS = ("ADC", "SBB")    # 带进位加减：独立编码段，数据通路复用 ADD/SUB
+
+#MNEMONICS = ("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + UN_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT")
+MNEMONICS = (("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + CARRY_OPS
+             + UN_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT"))
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_ADC(rd, rs):
+    return [_ADC_BASE | (rd & 7), rs & 7]
+ 
+ 
+def I_SBB(rd, rs):
+    return [_SBB_BASE | (rd & 7), rs & 7]
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if _ADC_BASE <= op <= _ADC_BASE + 7:
+    return "ADC", op & 7, arg & 7
+if _SBB_BASE <= op <= _SBB_BASE + 7:
+    return "SBB", op & 7, arg & 7
+
+#在disasm函数内，反汇编
+#if name in ALU_OPS:
+if name in ALU_OPS or name in CARRY_OPS:
+```
+
+
+
+#### `control.py`
+
+```python
+"""
+控制信号的含义：
+  c_from  加法器进位输入的 3 选 1：ZERO=接地（ADD）/ ONE=接电源（SUB
+          补码的 +1）/ FLAG=接 C 标志（ADC/SBB 的反馈线）/ None=不关心
+"""
+
+# c_from 带默认值 None：既有微码行无需逐行补写（namedtuple 的默认值
+# 只作用于最右侧字段），真正用进位输入的行显式给出
+
+
+    # ---- 算术逻辑：经 ALU，更新标志 ----
+#    "ADD": Signals("RF_SELF", "ADD", "RF_OTHER", "RF", True, None),
+#    "SUB": Signals("RF_SELF", "SUB", "RF_OTHER", "RF", True, None),
+    # ADC 与 ADD 唯一差别是 c_from（SBB 与 SUB 同理）：带进位指令不是
+    # 新电路，是同一加减法器换一个进位来源（0 / 1 / C 标志）
+    "ADD": Signals("RF_SELF", "ADD", "RF_OTHER", "RF", True, None, "ZERO"),
+    "ADC": Signals("RF_SELF", "ADD", "RF_OTHER", "RF", True, None, "FLAG"),
+    "SUB": Signals("RF_SELF", "SUB", "RF_OTHER", "RF", True, None, "ONE"),
+    "SBB": Signals("RF_SELF", "SUB", "RF_OTHER", "RF", True, None, "FLAG"),
+        
+#    "CMP": Signals("RF_SELF", "SUB", "RF_OTHER", None, True, None),  # 减法不写回
+    "CMP": Signals("RF_SELF", "SUB", "RF_OTHER", None, True, None, "ONE"),  # 减法不写回
+        
+        
+#    "INC": Signals("RF_SELF", "ADD", "ONE", "RF", True, None),
+#    "DEC": Signals("RF_SELF", "SUB", "ONE", "RF", True, None),
+    "INC": Signals("RF_SELF", "ADD", "ONE", "RF", True, None, "ZERO"),
+    "DEC": Signals("RF_SELF", "SUB", "ONE", "RF", True, None, "ONE"),
+```
+
+
+
+#### `cpu.py`
+
+```python
+
+              
+    def _carry_in(self, sig):
+        """加法器进位输入的 3 选 1（微码 c_from 字段）。
+ 
+        ZERO→0 / ONE→1（SUB 补码的 +1）/ FLAG→C 标志：标志寄存器的
+        Q 输出回馈到 ALU 进位口，进位得以跨指令接力。读的是 q 旧值
+        ——本指令的新标志要等 clk.tick() 提交，所以"ADD 低字节 /
+        ADC 高字节"天然取到上一次的进位。
+        """
+        if sig.c_from == "FLAG":
+            return self.flag_c.q
+        return 1 if sig.c_from == "ONE" else 0
+    
+    
+#            result, fl = alu(sig.alu_op, result, b)
+            result, fl = alu(sig.alu_op, result, b, self._carry_in(sig))
+```
+
+
+
+#### `test_cpu.py`
+
+**测试（+54项断言），总断言达到366项**。
+
