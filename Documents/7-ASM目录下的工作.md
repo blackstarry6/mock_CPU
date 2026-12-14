@@ -123,6 +123,9 @@ _SIGS["SBB"] = (("reg", "reg"), isa.I_SBB)
 # 4 条单目指令一行生成
 _SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN(_n, r))
               for name in isa.UN_OPS})
+#NOT/ROL/ROR
+_SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN2(_n, r))
+              for name in isa.UN2_OPS})
 # 8 条跳转指令一行生成
 _SIGS.update({name: (("target",), lambda t, _n=name: isa.I_JMP(_n, t))
               for name in isa.JUMPS})
@@ -433,4 +436,6 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 增LDX/STX测试， **+34，总断言达到214项。**
 
 增ADC /SBB测试，**+22，总断言达到236项。**
+
+增NOT/ROL/ROR测试，**+30，总断言达到266项。**
 

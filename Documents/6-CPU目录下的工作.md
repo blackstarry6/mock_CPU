@@ -1154,3 +1154,290 @@ if name in ALU_OPS or name in CARRY_OPS:
 
 **测试（+54项断言），总断言达到366项**。
 
+
+
+## 跨包依赖冻结
+
+### 基本介绍
+
+| 边                        | 来源                                                  |
+| ------------------------- | ----------------------------------------------------- |
+| COMB→ALU                  | mux.py、decoder.py 用 gate                            |
+| SEQ→ALU                   | pc.py 用 add8                                         |
+| SEQ→COMB                  | register_file.py 用 mux/decode                        |
+| CPU→ALU、CPU→SEQ、CPU→MEM | cpu.py 塔尖接线                                       |
+| ASM→CPU                   | asm.py 和 test_asm.py 的 from CPU import isa——第 7 条 |
+
+ test_cpu 里加一条断言——实际扫描跨包 import 数恰好等于 7（超出即失败），让“耦合面收窄”从口头承诺变成实际测试。
+
+
+
+### 相关文件的修改
+
+#### `test_CPU.py`
+
+**测试（+1项断言），总断言达到367项**。
+
+
+
+## INC/DEC的修改
+
+### 基本介绍
+
+**INC/DEC 的微码从“写全部四个标志”改成“只写 Z/N”，C 和 V 保持不动**。
+
+| 标志 | 全称     | 一句话定义                                                   | 典型消费者                             |
+| ---- | -------- | ------------------------------------------------------------ | -------------------------------------- |
+| Z    | Zero     | 结果恰好为 0？                                               | JZ/JNZ——相等判断、循环计数的主力       |
+| N    | Negative | 结果最高位 bit7 为 1？（按补码读即为负数）                   | JN/JNN——符号分支                       |
+| C    | Carry    | 无符号世界溢出了吗：加法第 9 位进位；减法“借位取反”（C=1=够减）；移位=移出的那位 | JC/JNC——无符号大小比较；ADC/SBB 进位链 |
+| V    | oVerflow | 有符号世界溢出了吗：结果超出了 −128 ~ +127                   | JV——有符号运算出错检查                 |
+
+
+
+### 相关文件的更新
+
+#### `control.py`
+
+```python
+""""
+  flags   更新哪些标志位：True=四位置新 / False=不动 / "ZN"=只写 Z·N
+          （INC/DEC 的"C 保持"——进位链中间可安全步进指针，
+          对齐 x86 INC 保全 CF / 6502 INX 不碰 C 的设计）
+"""
+
+    # ---- 单目：派生指令（复用 ALU；INC/DEC 把常数 1 接到 B 端）----
+#    "INC": Signals("RF_SELF", "ADD", "ONE", "RF", True, None, "ZERO"),
+#    "DEC": Signals("RF_SELF", "SUB", "ONE", "RF", True, None, "ONE"),
+    # INC/DEC 只写 Z/N——C/V 保持是多精度循环的活路（指针步进不踩进位链）
+    "INC": Signals("RF_SELF", "ADD", "ONE", "RF", "ZN", None, "ZERO"),
+    "DEC": Signals("RF_SELF", "SUB", "ONE", "RF", "ZN", None, "ONE"),
+```
+
+
+
+#### `cpu.py`
+
+```python
+#                self._stage_flags(fl)
+                self._stage_flags(fl, sig.flags)
+    
+    
+    def _stage_flags(self, fl, which=True):
+        """登记标志：True=四位置新；"ZN"=只写 Z/N（INC/DEC 的"C 保持"）。
+ 
+        不调 d() 就是不声明，tick() 时该 DFF 原样保持——与真机"控制器
+        不置位标志位的写使能"同构。C 保持后，进位链中间可以安全地
+        步进指针/计数（x86 的 INC 保全 CF、6502 的 INX 不碰 C 同款）。
+        """
+        self.flag_z.d(fl["Z"])
+        self.flag_n.d(fl["N"])
+        if which != "ZN":
+            self.flag_c.d(fl["C"])
+            self.flag_v.d(fl["V"])
+```
+
+
+
+#### `test_cpu.py`
+
+**测试（+9项断言），总断言达到376项**。
+
+
+
+
+
+## 端口/栈分家
+
+### 存在的问题
+
+内存里有两个“从两头长”的东西：
+
+```
+0xFF ┐
+0xFE │ ← 控制台端口（second_hello 起）
+0xFD │ ← 回车端口（third_screen 起）      栈：从 0xFF 向下生长
+0xFC │ ← 键盘端口（eighth_echo 起）       （PUSH 一次占一格）
+     │   帧缓冲 0xC0~0xFF（snake/munch）
+     │   数据区 0x80~ / 0xA0~
+0x00 ┘ ← 程序（PC 从这里启动）
+```
+
+**栈的必经之路穿过端口区**：第 2 层恰好踩 0xFE，第 4 层踩 0xFD，第 5 层踩 0xFC。破坏是双向的：
+
+- **栈 → 端口**：`PUSH` 存现场的字节被设备写钩子当成“打字”捕获（tenth 输出里那些 \x00）；
+- **端口 → 栈**：`ST R0,[0xFE]` 打一个字，物理上写的就是栈里存的那个格子——tenth 里被覆盖的是保存的 R2（数据泄漏，已见）；**换个调用嵌套，那个格子里可能是返回地址——B 子程序打一个字就毁掉自己回 A 的路，RET 跳进乱码**。所以这不只是“输出脏了”，是潜伏的崩溃级缺陷。
+
+
+
+### 修改方案
+
+**SP 初始值迁移——空栈从 0 改为 0xFC** 一行机器改动：`cpu.py` 里 `Register("SP", init=0)` → `init=0xFC`。栈改从 **0xFB 向下生长**，I/O阁楼（0xFC-0xFF） 从此在栈路径之外：
+
+```
+0xFF │ 预留（未来状态口）
+0xFE │ 控制台端口 ─ I/O 阁楼（栈不再路过）
+0xFD │ 回车端口
+0xFC │ 键盘端口 / 空栈哨兵 SP=0xFC
+     ▼
+0xFB │ 栈顶（第一个 PUSH 落这里）
+     │ 栈与数据区"相向而行"——真实机器的常态
+     │ 数据 / 帧缓冲（0xC0~ 一带照旧）
+     │ 程序 0x00~
+```
+
+- **端口、帧缓冲、全部冻结程序的字节，一个都不用改**——这是它压倒方案 1 的地方；
+- “栈与数据相向而行、相遇是你的 bug”正是真实 8 位机的编程模型（比原来“从宇宙顶回绕”更写实）；
+- 开机定 SP 有 x86 启动的血统（BIOS/loader 设栈是标准动作，只不过把“装载期的选择”固化成了电路默认值）。
+
+
+
+### 相关文件的更新
+
+#### `cpu.py`
+
+```python
+"""
+硬件栈（CALL/RET 用）：SP 是普通 8 位寄存器，空栈时 SP=0xFC；PUSH 即"SP 先减 1（经减法器，回绕）、再写 mem[SP]"，POP 即"先读 mem[SP]、SP 再加 1"——栈从 0xFB 向下生长，与数据区相向而行（相遇即溢出，无保护，与真实 8 位机一致）。
+空栈定在 0xFC 是"端口/栈分家"：0xFC~0xFF 是 I/O 阁楼（键盘 0xFC / 回车 0xFD / 控制台 0xFE / 0xFF预留），栈从阁楼下方向下生长、永不路过端口——旧布局空栈=0、栈从0xFF 下来，第 2 层恰好压住 0xFE（tenth_acceptance 的花絮现场）。
+
+"""
+
+
+#        self.sp = Register("SP", init=0)          # 栈指针：空栈=0，回绕生长到 0xFF
+        self.sp = Register("SP", init=0xFC)       # 栈指针：空栈=0xFC（I/O 阁楼下，见模块注释）
+    
+    
+#            sp_new, _, _ = sub8(self.sp.value, 1)     # SP-1（0 回绕到 0xFF）
+            sp_new, _, _ = sub8(self.sp.value, 1)     # SP-1（深溢出才回绕，无保护）
+```
+
+
+
+#### `test_CPU.py`
+
+**测试（+1项断言，SP 初始值断言），总断言达到377项**。
+
+
+
+## NOT/ROL/ROR的更新
+
+### 基本介绍
+
+**ROL / ROR（带进位循环移位）**——把字节转一圈，转出的位**经过 C 标志**绕回：
+
+```
+ROL：C ← b7 ← b6 ← … ← b0 ← C     （C 是移位链的一环！）
+ROR：C → b7 → b6 → … → b0 → C
+```
+
+注意它和已有 SHL/SHR 的本质区别：SHL 右端补 0、左端顶出进 C——**信息离开字节就停在 C 里了**；ROL 则让信息**穿过 C 继续走**。这一穿就是它的全部价值——**多字节移位的唯一正统原语**：
+
+```
+16 位左移一条龙：SHL lo   ; lo 的 b7 → C
+               ROL hi   ; C → hi 的 b0，hi 的 b7 → 新 C
+```
+
+**NOT（按位取反）**——`~a & 0xFF`。招牌用途是 **NEG 惯用法**：`NOT a` 再 `INC a` 恰好等于 `0 − a`（补码的定义本身：负数 = 取反加一）。史实彩蛋：**6502 根本没有 NOT**——6502 程序员写 `EOR #$FF` 绕；x86 的 NOT 则是少数**完全不碰标志位**的指令之一，Z80 的 CPL 同样。三家三种哲学，轮到我们做一次自己的选择（见第四节）。
+
+
+
+### 相关文件的更新
+
+#### `isa.py`
+
+还是**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+    0xB0-0xB7  NOT Ri               按位取反（NEG 惯用法：NOT + INC = 0−a）
+    0xB8-0xBF  ROL Ri               循环左移经 C（多字节移位链：SHL lo / ROL hi）
+    0xC0-0xC7  ROR Ri               循环右移经 C（SHR hi / ROR lo）
+"""
+_UN2_BASE = 0xB0
+
+UN2_OPS = ("NOT", "ROL", "ROR")   # 位操作单目第二段：ALU 早已实现，此处补 ISA 身份
+
+MNEMONICS = (("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + CARRY_OPS
+             + UN_OPS + UN2_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT"))
+             
+
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_UN2(name, r):
+    return [_UN2_BASE + (UN2_OPS.index(name) << 3) + (r & 7), 0]
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if _UN2_BASE <= op <= _UN2_BASE + len(UN2_OPS) * 8 - 1:
+    return UN2_OPS[(op - _UN2_BASE) >> 3], op & 7, None
+
+#在disasm函数内，反汇编
+#if name in UN_OPS:
+if name in UN_OPS or name in UN2_OPS:
+```
+
+
+
+#### `control.py`
+
+control.py 加三行微码（UN2_OPS 各一行——NOT 保链 "ZN"、ROL/ROR 的 cin 接 FLAG）。
+
+```python
+"""
+  c_from  加法器/旋转器进位输入的 3 选 1：ZERO=接地（ADD）/ ONE=接电源
+          （SUB 补码的 +1）/ FLAG=接 C 标志（ADC/SBB/ROL/ROR 的反馈线）/
+          None=不关心
+"""
+
+   # ---- 位操作单目（ALU 早已实现，此处补 ISA 身份）----
+    # NOT 无"转出的位"、C 对它无话可说——保链（同 INC/DEC，"ZN"）；
+    # ROL/ROR 穿 C 旋转：cin 接 C（FLAG）、C 写回转出位——多字节移位链
+    "NOT": Signals("RF_SELF", "NOT", None, "RF", "ZN", None),
+    "ROL": Signals("RF_SELF", "ROL", None, "RF", True, None, "FLAG"),
+    "ROR": Signals("RF_SELF", "ROR", None, "RF", True, None, "FLAG"),
+```
+
+
+
+
+
+#### `alu.py`
+
+```python
+# SHL/SHR：左/右移，空位补 0，转出位进 C；
+# ROL/ROR：经 C 的循环移位（6502 同款）——C 绕入空位、转出位回 C，
+# 多字节移位链的原语（SHL lo / ROL hi）。字节内自转变体（x86 ROL / Z80
+# RLCA 那种不经过 C 的）不设：本机只留链式一种，C 是通用的一位总线。
+
+
+def alu_rol(a, b=0, cin=0):
+    bits = to_bits(a)
+    out = [cin] + bits[:-1]      # C 绕入 bit0，bit7 转出回 C
+    return from_bits(out), _mkflags(out, c=bits[-1])
+
+
+def alu_ror(a, b=0, cin=0):
+    bits = to_bits(a)
+    out = bits[1:] + [cin]       # C 绕入 bit7，bit0 转出回 C
+    return from_bits(out), _mkflags(out, c=bits[0])
+
+
+"""
+    cin 是进位输入端口：数据通路上只有加减法器和循环移位器有这根线（逻辑/普通移位/乘法没有进位输入），控制器用它区分 ADD/ADC、SUB/SBB，并让 ROL/ROR 穿过 C 标志完成多字节移位链。
+    不传 cin 则用运算自己的默认（ADD/ROL/ROR=0 / SUB=1，即各自的历史语义）。
+    
+    接 1（SUB 补码的 +1）还是接 C 标志（ADC/SBB/ROL/ROR——带进位指令不是新电路，是同一加减法器/旋转器换一个进位来源）。
+"""
+#    if op in ("ADD", "SUB"):
+    if op in ("ADD", "SUB", "ROL", "ROR"):
+```
+
+
+
+
+
+#### `test_cpu.py`
+
+**测试（+53项断言），总断言达到430项**。
+
