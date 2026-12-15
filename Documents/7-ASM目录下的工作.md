@@ -126,6 +126,12 @@ _SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN(_n, r))
 #NOT/ROL/ROR
 _SIGS.update({name: (("reg",), lambda r, _n=name: isa.I_UN2(_n, r))
               for name in isa.UN2_OPS})
+
+#8 条相对跳转指令一行生成
+_SIGS.update({name: (("rtarget",), lambda off, _n=name: isa.I_JR(_n, off))
+              for name in isa.JR_OPS})
+
+
 # 8 条跳转指令一行生成
 _SIGS.update({name: (("target",), lambda t, _n=name: isa.I_JMP(_n, t))
               for name in isa.JUMPS})
@@ -229,13 +235,21 @@ def _pass1(stmts):
 
 #第二遍的操作数翻译
 #四种形态各自的语法约束在这里强制：立即数缺 #、地址缺方括号都报错并给出建议写法——语法前缀（#、[]）的本质就是让解析器不用猜操作数类型。
-def _operand(no, kind, tok, symbols):
+#def _operand(no, kind, tok, symbols):
+def _operand(no, kind, tok, symbols, here=0):
     if kind == "reg":
         return _reg(no, tok)
     if kind == "imm":  
         if not tok.startswith("#"):
             raise AsmError(f"第 {no} 行：立即数需要 # 前缀（如 #5），得到 {tok!r}")
-        return _num(no, tok[1:])
+        #return _num(no, tok[1:])
+        inner = tok[1:].strip()
+        if _IDENT_RE.fullmatch(inner):         # #标号：取标号地址作立即数
+            if inner not in symbols:
+                raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
+            return symbols[inner]
+        return _num(no, inner)
+    
     if kind == "addr":
         if not (tok.startswith("[") and tok.endswith("]")):
             raise AsmError(f"第 {no} 行：地址需要方括号（如 [0x80]），得到 {tok!r}")
@@ -245,6 +259,15 @@ def _operand(no, kind, tok, symbols):
                 raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
             return symbols[inner]
         return _num(no, inner)
+    
+    if kind == "rtarget":                      # JR 族：写目标，偏移由汇编器算
+        target = _operand(no, "target", tok, symbols)
+        off = target - (here + 2)              # 从下一条指令量起（6502 同款）
+        if not -128 <= off <= 127:
+            raise AsmError(f"第 {no} 行：相对跳转偏移 {off:+d} 超出 ±127"
+                           f"（目标 {target:#04x}）——远跳请用绝对 JMP")
+        return off
+    
     # kind == "target"
     if _IDENT_RE.fullmatch(tok):
         if tok not in symbols:
@@ -268,7 +291,9 @@ def _pass2(stmts, symbols):
                 out.extend(_db_bytes(st.no, item))
             continue
         kinds, enc = _SIGS[st.mnemonic]
-        args = [_operand(st.no, k, t, symbols) for k, t in zip(kinds, st.ops)]  # 按形态表逐个翻译
+        #args = [_operand(st.no, k, t, symbols) for k, t in zip(kinds, st.ops)]  # 按形态表逐个翻译
+        args = [_operand(st.no, k, t, symbols, len(out)) for k, t in zip(kinds, st.ops)] # len(out) 即当前地址
+        
         out.extend(enc(*args)) #   经 isa.I_* 编码
     return out
  
@@ -438,4 +463,8 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 增ADC /SBB测试，**+22，总断言达到236项。**
 
 增NOT/ROL/ROR测试，**+30，总断言达到266项。**
+
+增JR族测试，**+15，总断言达到281项。**
+
+
 

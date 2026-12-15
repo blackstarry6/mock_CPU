@@ -1441,3 +1441,151 @@ def alu_ror(a, b=0, cin=0):
 
 **测试（+53项断言），总断言达到430项**。
 
+
+
+
+
+## JR 族的更新
+
+### 基本介绍
+
+它是**PIC（位置无关代码）的雏形**。短距相对分支与长距绝对跳转**并存互补**。照 6502 的配方：**在既有八条绝对跳转旁边，添一族短距相对跳转**。
+
+**编码**：0xC8 段空闲正好八格——一族八条，条件顺序与 JUMPS 完全一致：
+
+```
+0xC8  JR     (无条件)      0xCC  JRC    (C=1)
+0xC9  JRZ    (Z=1)        0xCD  JRNC   (C=0)
+0xCA  JRNZ   (Z=0)        0xCE  JRN    (N=1)
+0xCB  …按 JUMPS 顺序       0xCF  JRNN   (N=0)
+```
+
+**语义**：
+
+```
+目标 = JR 的下一条指令地址 + 偏移    
+（即 pc+2+off——业界通行的"从分支之后量起"，6502 同款）
+```
+
+**范围与共存**：±127 字节 ≈ ±63 条指令——tenth/eleventh 那种 200 字节的大程序 JR 跨不全，**这是特性不是缺陷**：短距交给 JR，长距仍走绝对 JMP（6502 程序员的日常：远处 JMP、近处分支）。手册注明。越界跨 0 地址按 mod 256 回绕（测试覆盖）。
+
+| 对      | 肯定式     | 否定式        | 回答的问题                               | 谁在用                                                       |
+| ------- | ---------- | ------------- | ---------------------------------------- | ------------------------------------------------------------ |
+| 零/相等 | JRZ（Z=1） | JRNZ（Z=0）   | “算完是 0 吗？/减完相等吗？”             | 循环的主力：DEC 计数 + JRNZ 回跳（每一个循环的标配）；CMP 后 JRZ=相等分支 |
+| 进位    | JRC（C=1） | JRNC（C=0）   | “无符号比较：够减吗？”                   | 本机 C=1=够减（借位取反），所以 CMP 后 JRC=目标较大——无符号大小比较的正反两答 |
+| 符号    | JRN（N=1） | JRNN（N=0）   | “结果最高位是 1 吗？/按补码读是负数吗？” | 有符号比较的一半、位测试（测 bit7）；补码世界里有符号分支    |
+| 溢出    | JRV（V=1） | ——（无 JRNV） | “有符号运算超出 −128~+127 了吗？”        | 有符号算术的安全检查（本族唯一没有否定式的条件——对齐 JUMPS，JUMPS 也只有 JV） |
+| 无条件  | JR         | ——            | “别问了，就是跳”                         | 短距的 GOTO——PIC 块内部的结构性跳转                          |
+
+与JUMPS的对比：
+|            | JUMPS（绝对）                  | JR 族（相对）                 |
+| ---------- | ------------------------------ | ----------------------------- |
+| 目标存什么 | 地址（“去 0x42”）              | 偏移（“往前 6 格”）           |
+| 代码搬家后 | 断线（字节里的 0x42 还指旧家） | 照跑（“往前 6 格”跟着代码走） |
+| 可达范围   | 全 256 空间                    | ±127 邻域                     |
+| 汇编器     | 查符号表填绝对值               | 查符号表算差值                |
+| 绑定时机   | 翻译时                         | 执行时（PC 现算）             |
+
+第一层：条件顺序与 JUMPS 完全一致（`JR↔JMP、JRZ↔JZ、JRNZ↔JNZ、JRC↔JC、JRNC↔JNC、JRN↔JN、JRNN↔JNN、JRV↔JV`）。但“凑成一样多”本身不是理由，理由是**这张对应表让三样东西白拿**：
+
+1. **条件表免费复用**——control 里 `condition_met` 只需剥掉 R 前缀，同一张条件表服务两族（`"RJZ"→"JZ"→ 查表`），一个条件逻辑都不用重写。这就是“剥前缀复用”的全部意义：**16 条跳转指令，条件判断逻辑只有一份**；
+2. **零学习成本**——会写 `JZ` 就会写 `JRZ`，只多记一条“近处加 R”；
+3. **操作码整段用满**——0xC8-0xDF 空闲 24 格，族占 0xC8-0xCF 整八格，剩 0xD0-0xDF 十六格连段留给相对数据寻址——**段的边界就是族的边界**，未来扩展不用凑。
+
+
+
+
+
+### 相关文件的更新
+
+#### `isa.py`
+
+还是**三处机器扩展**。先 isa.py（操作码、编码、译码、反汇编）
+
+```python
+"""
+操作码更新：
+    0xC8-0xCF  JR JRZ JRNZ JRC JRNC JRN JRNN JRV [off]
+                                    相对跳转：目标 = 下一条地址 + 带符号偏移
+                                    （±127，控制流位置无关——PIC 雏形；条件顺序同 JUMPS）
+"""
+_JR_BASE = 0xC8
+
+JR_OPS = ("JR", "JRZ", "JRNZ", "JRC", "JRNC", "JRN", "JRNN", "JRV")   # 相对跳转族（条件顺序同 JUMPS）
+
+#MNEMONICS = (("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + CARRY_OPS + UN_OPS + UN2_OPS + JUMPS + ("PUSH", "POP", "CALL", "RET", "HALT"))
+MNEMONICS = (("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + CARRY_OPS
+             + UN_OPS + UN2_OPS + JUMPS + JR_OPS
+             + ("PUSH", "POP", "CALL", "RET", "HALT"))
+
+
+# ---------- 汇编辅助：助记符 → 机器码（每条两字节） -----
+def I_JR(name, off):
+    return [_JR_BASE + JR_OPS.index(name), off & 0xFF]   # 偏移按补码存（-128..127）
+ 
+# ---------- 译码：机器码 → 结构化字段 ----------    
+if _JR_BASE <= op <= _JR_BASE + len(JR_OPS) - 1:
+    return JR_OPS[op - _JR_BASE], None, arg & 0xFF   # 偏移字节原样，按补码解读
+
+#在disasm函数内，反汇编
+if name in JR_OPS:
+    return f"{name} {other - 256 if other > 127 else other:+d}"
+```
+
+
+
+#### `control.py`
+
+八行微码（R 前缀哨兵）、条件表剥前缀复用。
+
+```python
+"""
+控制信号的含义：
+  jump    PC 下一拍：None=顺序 +2 / 条件名 / "CALL"=压返回地址并跳 /
+          "RET"=弹返回地址 / "HALT"=停机 / "R"+条件名（RJMP、RJZ…）=
+          相对跳转（目标 = pc+2+带符号偏移——控制流位置无关）
+"""
+
+    # ---- 相对跳转（JR 族，0xC8 段）：jump 字段 R 前缀 = "相对"——条件照旧，
+    #      目标改为"下一条地址 + 带符号偏移"：控制流位置无关（PIC 雏形，
+    #      6502 的分支族同款：短距相对 ±128 与长距绝对 JMP 并存）----
+    "JR":   Signals(None, None, None, None, False, "RJMP"),
+    "JRZ":  Signals(None, None, None, None, False, "RJZ"),
+    "JRNZ": Signals(None, None, None, None, False, "RJNZ"),
+    "JRC":  Signals(None, None, None, None, False, "RJC"),
+    "JRNC": Signals(None, None, None, None, False, "RJNC"),
+    "JRN":  Signals(None, None, None, None, False, "RJN"),
+    "JRNN": Signals(None, None, None, None, False, "RJNN"),
+    "JRV":  Signals(None, None, None, None, False, "RJV"),
+        
+        
+def condition_met(cond, flags):   
+    """
+    跳转条件判断（组合逻辑）：flags 为当前标志位字典。
+    R 前缀（RJMP/RJZ/…）是相对跳转族：条件与绝对族相同、只是目标算法不同由 cpu 负责）——这里剥掉前缀，复用同一张条件表。
+    """
+    if cond.startswith("RJ"):
+        cond = cond[1:]
+```
+
+
+
+#### `cpu.py`
+
+```python
+#            self.pc.load(other)
+            if sig.jump.startswith("RJ"):                 # 相对跳转：目标 = 下一条 + 偏移
+                nxt, _, _ = add8(self.pc.value, 2)
+                self.pc.load(add8(nxt, other)[0])         # 补码偏移：加法器不必知道正负
+            else:
+                self.pc.load(other)
+```
+
+
+
+#### `test_cpu.py`
+
+**测试（+19项断言），总断言达到449项**。
+
+
+
