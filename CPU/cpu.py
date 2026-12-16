@@ -91,12 +91,15 @@ class CPU:
         if sig.jump == "HALT":
             self.halted = True
             return False
-        elif sig.jump == "CALL":
-            ret, _, _ = add8(self.pc.value, 2)        # 返回地址 = CALL 的下一条
+        elif sig.jump in ("CALL", "RCALL"):
+            ret, _, _ = add8(self.pc.value, 2)        # 返回地址 = 调用的下一条
             sp_new, _, _ = sub8(self.sp.value, 1)     # SP-1（深溢出才回绕，无保护）
             self.ram.write(sp_new, ret)               # 声明压栈
             self.sp.d(sp_new)                         # 声明栈指针前移
-            self.pc.load(other)                       # 声明跳入子程序
+            if sig.jump == "RCALL":                  # 相对调用：目标 = 下一条 + 偏移
+                self.pc.load(add8(ret, other)[0])     # 补码偏移：加法器不必知道正负
+            else:
+                self.pc.load(other)                   # 声明跳入子程序（绝对）
         elif sig.jump == "RET":
             ret = self.ram.read(self.sp.value)        # 组合读当前栈顶（旧值）
             sp_new, _, _ = add8(self.sp.value, 1)     # SP+1

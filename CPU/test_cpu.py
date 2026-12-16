@@ -738,6 +738,72 @@ def test_jr():
     check("★位置无关·两基址同结果", (cpu_lo.rf.read(1), cpu_hi.rf.read(1)), (15, 15))
 
 
+def test_callr():
+    """相对调用 CALLR：CALL 的压栈半 + JR 的相对半——调用随代码走（PIC 调用）。"""
+    # 微码：RCALL 哨兵（CALL 加 R 前缀，JR 族 R 惯例的延续）
+    check("微码·CALLR = RCALL", control.MICROCODE["CALLR"].jump, "RCALL")
+
+    # 基本调用：向前调 sub，返回点正确 + SP 归位
+    # 布局：LDI 0x00 | CALLR +2 0x02 | HALT 0x04 | sub: LDI 0x06, RET 0x08
+    prog = (isa.I_LDI(2, 0) + isa.I_CALLR(2) + isa.I_HALT()
+            + isa.I_LDI(2, 0x55) + isa.I_RET())
+    cpu, _, h = run_prog(prog)
+    check("基本调用·执行", cpu.rf.read(2), 0x55)
+    check("基本调用·返回点与停机", (cpu.pc.value, h, cpu.sp.value), (4, True, SP_EMPTY))
+
+    # 负偏移：向后调用低址 sub（JMP 先越过 sub 到 main）
+    # 布局：JMP 0x06 0x00 | sub: LDI 0x02, RET 0x04 | main: CALLR -6 0x06, HALT 0x08
+    prog = (isa.I_JMP("JMP", 0x06) + isa.I_LDI(2, 0x55) + isa.I_RET()
+            + isa.I_CALLR(-6) + isa.I_HALT())
+    cpu, _, h = run_prog(prog)
+    check("负偏移·执行与归位", (cpu.rf.read(2), h, cpu.sp.value), (0x55, True, SP_EMPTY))
+
+    # 嵌套：CALLR→CALLR→RET×2，返回地址 LIFO 照旧
+    prog = (isa.I_LDI(3, 1) + isa.I_CALLR(4) + isa.I_HALT() + isa.I_HALT()
+            + isa.I_UN("INC", 3) + isa.I_CALLR(4) + isa.I_RET() + isa.I_HALT()
+            + isa.I_UN("INC", 3) + isa.I_RET())
+    cpu, _, h = run_prog(prog)
+    check("嵌套两层·LIFO 解开", (cpu.rf.read(3), h, cpu.sp.value), (3, True, SP_EMPTY))
+
+    # 等价性差分：CALL 版与 CALLR 版原地跑，寄存器终态全等
+    sub = (isa.I_LDI(2, 0x33) + isa.I_UN("INC", 2) + isa.I_RET())       # 6 字节，头在 0x04
+    prog_abs = isa.I_CALL(4) + isa.I_HALT() + sub                       # CALL 目标=sub 头
+    prog_rel = isa.I_CALLR(2) + isa.I_HALT() + sub                      # 0x02+2=0x04
+    cpu_a, _, h_a = run_prog(prog_abs)
+    cpu_r, _, h_r = run_prog(prog_rel)
+    check("等价差分·两种调用终态一致",
+          ([cpu_a.rf.read(i) for i in range(8)], h_a, cpu_a.sp.value),
+          ([cpu_r.rf.read(i) for i in range(8)], h_r, cpu_r.sp.value))
+    check("等价差分·子程序真的执行了（0x33+1）", (cpu_a.rf.read(2), cpu_r.rf.read(2)), (0x34, 0x34))
+
+    # ★ 搬迁活证据（twelfth 第三幕的翻案）：同一字节搬到新基址
+    #   绝对 CALL 版：副本死（CALL 字节指回出生地）
+    #   相对 CALLR 版：副本活——控制流与取 PC 全部随代码走
+    cpu_a0, _, h_a0 = run_prog(prog_abs)                # 原址：两版都活
+    cpu_r0, _, h_r0 = run_prog(prog_rel)
+    check("搬迁前·两版都活", (h_a0, h_r0), (True, True))
+    BASE = 0x40
+    cpu_r1 = CPU(prog_rel, base=BASE); cpu_r1.run()     # 副本：只有相对版活
+    check("★搬迁后·CALLR 版活", (cpu_r1.rf.read(2), cpu_r1.sp.value), (0x34, SP_EMPTY))
+    cpu_a1 = CPU(prog_abs, base=BASE); cpu_a1.run()     # 绝对版：CALL 指回出生地
+    check("★搬迁后·CALL 版死", cpu_a1.halted, False)
+
+    # 取 PC 魔术全成功：CALLR next + 读栈 → R0 = 真实当前位置（副本上也对）
+    # 布局：CALLR +0 0x00 | next: LD 0x02 | 停 0x04
+    prog = isa.I_CALLR(0) + isa.I_LD(0, 0xFB) + isa.I_HALT()   # 栈顶=SP+1 后的旧栈顶格
+    cpu0, _, _ = run_prog(prog)
+    check("取PC·原址", cpu0.rf.read(0), 0x02)
+    cpu1 = CPU(prog, base=0x40); cpu1.run()
+    check("★取PC·搬迁后自动是新家地址", cpu1.rf.read(0), 0x42)
+
+    # 边界：+127 调用（目标格烧 RET），返回后 HALT
+    prog = isa.I_CALLR(127) + isa.I_HALT()              # 目标 0x02+127 = 0x81
+    cpu = CPU(prog)
+    cpu.ram.data[0x81:0x83] = [0xE1, 0x00]              # RET
+    cpu.run()
+    check("+127 边界·返回停机", (cpu.pc.value, cpu.halted, cpu.sp.value), (2, True, SP_EMPTY))
+
+
 def main():
     for name, fn in [
         ("ISA 编解码往返", test_isa),
@@ -750,6 +816,7 @@ def main():
         ("INC/DEC 保持 C/V", test_inc_dec_carry),
         ("位操作单目 NOT/ROL/ROR", test_bitops),
         ("相对跳转 JR 族", test_jr),
+        ("相对调用 CALLR", test_callr),
         ("循环累加差分", test_loop_sum),
         ("循环乘法差分", test_loop_mul),
         ("斐波那契差分", test_fibonacci),

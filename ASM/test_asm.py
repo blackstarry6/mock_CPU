@@ -47,6 +47,7 @@ def test_encode_diff():
     for name in isa.JR_OPS:                       # 写目标 0x42，偏移 = 0x42−(0+2) = 0x40
         check(f"{name}", assemble(f"{name} 0x42"), isa.I_JR(name, 0x40))
     check("CALL", assemble("CALL 0x42"), isa.I_CALL(0x42))
+    check("CALLR 编码段 0xD0", assemble("CALLR 0x42"), isa.I_CALLR(0x42 - 2))
     check("RET", assemble("RET"), isa.I_RET())
     for r in range(8):
         check(f"PUSH R{r}", assemble(f"PUSH R{r}"), isa.I_PUSH(r))
@@ -131,6 +132,7 @@ def test_errors():
     check(".org 后退", raises("HALT\n.org 0", "只许前进"), True)
     check("错误含行号", raises("LDI R0, #1\nFOO", "第 2 行"), True)
     check("JR 偏移越界", raises("JR far\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
+    check("CALLR 偏移越界", raises("CALLR far\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
     check("#标号未定义", raises("LDI R0, #nowhere", "未定义标号"), True)
 
 
@@ -280,6 +282,41 @@ def test_end_to_end():
     check("16 位移位·低字节", cpu.rf.read(0), 0xFE)
     check("16 位移位·高字节吃 C", cpu.rf.read(1), 0x01)
     check("16 位移位·停机", halted, True)
+
+    # 相对调用 CALLR：同一字节原址活、搬迁后照活（汇编文本版的活证据）
+    src = """
+        CALLR get            ; 相对调用：压返回地址 + 跳下一条+偏移
+        HALT
+    get:
+        LDI R2, #0x55
+        RET
+    """
+    code = assemble(src)
+    cpu = CPU(code); cpu.run()
+    check("CALLR 原址·执行", (cpu.rf.read(2), cpu.halted), (0x55, True))
+    cpu = CPU(code, base=0x40); cpu.run()          # ★ 同一字节搬到 0x40
+    check("★CALLR 搬迁后照活", (cpu.rf.read(2), cpu.halted, cpu.sp.value), (0x55, True, 0xFC))
+
+    # CALLR 递归：sum(1..5)——调用点在递归里，整段代码可搬迁
+    src = """
+        LDI R0, #5
+        LDI R1, #0
+        LDI R5, #0
+        CALLR sum
+        HALT
+    sum:
+        CMP R0, R5
+        JZ  done
+        ADD R1, R0
+        DEC R0
+        CALLR sum           ; 递归的相对调用
+    done:
+        RET
+    """
+    code = assemble(src)
+    cpu = CPU(code); cpu.run()
+    check("CALLR 递归 sum(5)=15", cpu.rf.read(1), 15)
+    check("CALLR 递归 SP 归位", (cpu.sp.value, cpu.halted), (0xFC, True))
 
 
 def main():

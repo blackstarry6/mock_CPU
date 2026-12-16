@@ -18,7 +18,9 @@
           对齐 x86 INC 保全 CF / 6502 INX 不碰 C 的设计）
   jump    PC 下一拍：None=顺序 +2 / 条件名 / "CALL"=压返回地址并跳 /
           "RET"=弹返回地址 / "HALT"=停机 / "R"+条件名（RJMP、RJZ…）=
-          相对跳转（目标 = pc+2+带符号偏移——控制流位置无关）
+          相对跳转（目标 = pc+2+带符号偏移——控制流位置无关）/
+          "RCALL"=压返回地址 + 相对跳（CALL 的压栈半 + JR 的相对半，
+          调用随代码走——取 PC 魔术全成功）
   c_from  加法器/旋转器进位输入的 3 选 1：ZERO=接地（ADD）/ ONE=接电源
           （SUB 补码的 +1）/ FLAG=接 C 标志（ADC/SBB/ROL/ROR 的反馈线）/
           None=不关心
@@ -88,6 +90,9 @@ MICROCODE = {
     "POP":  Signals("POP",     None, None, "RF",   False, None),
     # ---- 子程序：CALL 压返回地址并跳，RET 弹回（硬件栈，6502 JSR/RTS 同构）----
     "CALL": Signals(None, None, None, None, False, "CALL"),
+    # CALLR：CALL 的压栈半 + JR 的相对半——返回地址照压（魔术的"值"），
+    # 目标改为 pc+2+带符号偏移（魔术的"工具"随代码走）——PIC 调用
+    "CALLR": Signals(None, None, None, None, False, "RCALL"),
     "RET":  Signals(None, None, None, None, False, "RET"),
     # ---- 停机：把时钟关掉 ----
     "HALT": Signals(None, None, None, None, False, "HALT"),
