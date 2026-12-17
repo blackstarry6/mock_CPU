@@ -136,8 +136,10 @@ _SIGS.update({name: (("rtarget",), lambda off, _n=name: isa.I_JR(_n, off))
 _SIGS.update({name: (("target",), lambda t, _n=name: isa.I_JMP(_n, t))
               for name in isa.JUMPS})
 
-#新增的CALL/RET
+
+#新增的CALL/RET+CALLR
 _SIGS["CALL"] = (("target",), isa.I_CALL)
+_SIGS["CALLR"] = (("rtarget",), isa.I_CALLR)   # 相对调用：写目标标号，偏移由汇编器算（同 JR）
 _SIGS["RET"] = ((), isa.I_RET)
 
 #新增PUSH/POP
@@ -465,6 +467,8 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 增NOT/ROL/ROR测试，**+30，总断言达到266项。**
 
 增JR族测试，**+15，总断言达到281项。**
+
+增CALLR测试，**+6，总断言达到287项。**
 
 
 
