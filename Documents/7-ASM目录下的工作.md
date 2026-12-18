@@ -470,5 +470,5 @@ echo "===CLI 演示===" && python -m ASM.asm ASM/example.asm
 
 增CALLR测试，**+6，总断言达到287项。**
 
-
+增LDR/ADR测试，**+24，总断言达到311项。**
 

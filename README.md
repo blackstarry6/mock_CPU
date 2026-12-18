@@ -560,7 +560,7 @@ python -m ASM.asm ASM/example.asm          # 翻译：机器码 + 反汇编对�
 python -m ASM.asm ASM/example.asm --run    # 翻译 + 上机执行（带跟踪）
 ```
 
-测试四层：与 `isa.I_*` 的**编码差分**（44 助记符）、标号与伪指令、
+测试四层：与 `isa.I_*` 的**编码差分**（46 助记符）、标号与伪指令、
 错误用例（含行号专项）、**端到端**（汇编 → 上机 → 与 Python 对账：阶乘 120、
 累加 15、CALLR 搬迁照活）。示例源码见 `ASM/example.asm`。
 
