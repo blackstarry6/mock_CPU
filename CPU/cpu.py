@@ -150,7 +150,20 @@ class CPU:
             return value
         if sig.a_from == "REG_IND":       # 寄存器间接读：读指针寄存器 → 当地址
             return self.ram.read(self.rf.read(other & 7))
+        if sig.a_from == "PC_REL":        # PC 相对取数：mem[下一条+偏移]
+            return self.ram.read(self._rel(other))
+        if sig.a_from == "PC_ADDR":       # PC 相对取址：下一条+偏移 本身（不碰内存）
+            return self._rel(other)
         return None
+
+    def _rel(self, off):
+        """相对量 → 绝对地址：下一条指令地址 + 带符号偏移。
+
+        JR/CALLR/LDR/ADR 四族共用同一数学——补码偏移进 8 位加法器，
+        回绕由加法器掩码天然完成，加法器不必知道正负。
+        """
+        nxt, _, _ = add8(self.pc.value, 2)
+        return add8(nxt, off)[0]
 
     def _pick_b(self, sig, other):
         if sig.b_from == "ONE":

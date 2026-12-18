@@ -804,6 +804,69 @@ def test_callr():
     check("+127 边界·返回停机", (cpu.pc.value, cpu.halted, cpu.sp.value), (2, True, SP_EMPTY))
 
 
+def test_reladdr():
+    """PC 相对寻址 LDR/ADR：数据随代码走——PIC 完全体的数据半边。"""
+    # 微码：入口哨兵对齐（LDR 取内容 / ADR 只算地址）
+    check("微码·LDR = PC_REL", control.MICROCODE["LDR"].a_from, "PC_REL")
+    check("微码·ADR = PC_ADDR", control.MICROCODE["ADR"].a_from, "PC_ADDR")
+
+    # 基本取数：向前偏移取数据、负偏移取到指令字节本身（数据与代码同住一块）
+    # 布局：LDR 0x00(k=+4→0x06) | LDR 0x02(k=-2→0x02 自身格) | HALT 0x04 | 数据 0x06
+    prog = (isa.I_LDR(0, 4) + isa.I_LDR(1, -2) + isa.I_HALT() + [0x77, 0x00])
+    cpu, _, h = run_prog(prog)
+    check("LDR 向前·取数据", cpu.rf.read(0), 0x77)
+    check("LDR 负偏移·取指令字节", cpu.rf.read(1), 0xD9)
+    check("LDR 不动标志", h, True)
+
+    # ADR 取址精确值：R6 = 下一条 + 偏移（不碰内存——数据格留给 LDR 验证）
+    prog = (isa.I_ADR(6, 2) + isa.I_HALT() + [0x5A, 0x00])
+    cpu, _, _ = run_prog(prog)
+    check("ADR 取址·精确值", cpu.rf.read(6), 0x04)
+
+    # ★ 位置无关双基址（THE 活证据）：同一块字节 0x00 与 0x40，数据随块走
+    blk = isa.I_LDR(0, 2) + isa.I_HALT() + [0x5A, 0x00]    # R0 = mem[0x02+2]
+    cpu_lo, _, _ = run_prog(blk)
+    cpu_hi = CPU(blk, base=0x40); cpu_hi.run()
+    check("★LDR 双基址·同数据", (cpu_lo.rf.read(0), cpu_hi.rf.read(0)), (0x5A, 0x5A))
+
+    # ★ ADR+STX 位置无关写：写进自己块内的槽——新家槽更新、老家无损
+    # 布局：ADR 0x00 | LDI 0x02 | STX 0x04 | HALT 0x06 | slot 0x08
+    prog = (isa.I_ADR(6, 6) + isa.I_LDI(1, 0x42) + isa.I_STX(1, 6)
+            + isa.I_HALT() + [0x00, 0x00])
+    SLOT = 8
+    cpu, _, _ = run_prog(prog)
+    check("ADR+STX·写进自己槽", cpu.ram.read(SLOT), 0x42)
+    cpu2 = CPU(prog, base=0x40); cpu2.run()
+    check("★搬迁后写新家槽", cpu2.ram.read((0x40 + SLOT) & 0xFF), 0x42)
+    check("★老家槽无损", cpu2.ram.read(SLOT), 0x00)
+
+    # 偏移边界：+127 取数（数据格烧在目标处）；跨 0 回绕（指令在 0xFE，目标负偏移）
+    prog = isa.I_LDR(0, 127) + isa.I_HALT()               # 目标 0x02+127 = 0x81
+    cpu = CPU(prog)
+    cpu.ram.data[0x81] = 0x33
+    cpu.run()
+    check("LDR +127 边界", cpu.rf.read(0), 0x33)
+    # 跨 0 回绕（单元级）：统一双字节指令无法横跨 0 地址放置，回绕数学用 _rel 直测
+    # —— pc=0xFF、偏移 -3：下一条 0x01，(0x01-3) & 0xFF = 0xFE
+    cpu = CPU()
+    cpu.pc.load(0xFF); cpu.clk.tick()
+    check("LDR 回绕数学·_rel 单元", cpu._rel(-3), 0xFE)
+
+    # 四字节表求和差分：LDR 按表求和 vs Python 现算（表在指令流后、随块搬迁）
+    # 布局：LDR 0x00 | LDR 0x02 | ADD 0x04 | LDR 0x06 | ADD 0x08 | LDR 0x0A | ADD 0x0C
+    #      | HALT 0x0E | 表头 0x10（八条指令 16 字节）
+    # 逐条偏移（从下一条量起）：0x00→+14、0x02→+13、0x06→+10、0x0A→+7
+    tab = [3, 1, 4, 1]
+    prog = (isa.I_LDR(0, 14) + isa.I_LDR(1, 13) + isa.I_ALU("ADD", 0, 1)
+            + isa.I_LDR(1, 10) + isa.I_ALU("ADD", 0, 1)
+            + isa.I_LDR(1, 7) + isa.I_ALU("ADD", 0, 1) + isa.I_HALT() + tab)
+    want = sum(tab)
+    cpu, _, h = run_prog(prog)
+    check("四字节表求和·原址", (cpu.rf.read(0), h), (want, True))
+    cpu2 = CPU(prog, base=0x40); cpu2.run()
+    check("四字节表求和·搬迁后同值", (cpu2.rf.read(0), cpu2.halted), (want, True))
+
+
 def main():
     for name, fn in [
         ("ISA 编解码往返", test_isa),
@@ -817,6 +880,7 @@ def main():
         ("位操作单目 NOT/ROL/ROR", test_bitops),
         ("相对跳转 JR 族", test_jr),
         ("相对调用 CALLR", test_callr),
+        ("相对寻址 LDR/ADR", test_reladdr),
         ("循环累加差分", test_loop_sum),
         ("循环乘法差分", test_loop_mul),
         ("斐波那契差分", test_fibonacci),

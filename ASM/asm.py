@@ -54,6 +54,8 @@ _SIGS.update({name: (("rtarget",), lambda off, _n=name: isa.I_JR(_n, off))
               for name in isa.JR_OPS})
 _SIGS["CALL"] = (("target",), isa.I_CALL)
 _SIGS["CALLR"] = (("rtarget",), isa.I_CALLR)   # 相对调用：写目标标号，偏移由汇编器算（同 JR）
+_SIGS["LDR"] = (("reg", "raddr"), isa.I_LDR)   # 相对取数：写 [目标标号]，偏移由汇编器算
+_SIGS["ADR"] = (("reg", "atarget"), isa.I_ADR)  # 相对取址：写裸目标标号，偏移由汇编器算
 _SIGS["RET"] = ((), isa.I_RET)
 _SIGS["PUSH"] = (("reg",), isa.I_PUSH)
 _SIGS["POP"] = (("reg",), isa.I_POP)
@@ -171,6 +173,23 @@ def _operand(no, kind, tok, symbols, here=0):
         if not -128 <= off <= 127:
             raise AsmError(f"第 {no} 行：相对跳转偏移 {off:+d} 超出 ±127"
                            f"（目标 {target:#04x}）——远跳请用绝对 JMP")
+        return off
+    if kind == "raddr":                        # LDR：写 [目标]，带方括号，偏移由汇编器算
+        if not (tok.startswith("[") and tok.endswith("]")):
+            raise AsmError(f"第 {no} 行：相对取数需要方括号（如 [msg]），得到 {tok!r}")
+        inner = tok[1:-1].strip()
+        target = _operand(no, "target", inner, symbols)
+        off = target - (here + 2)
+        if not -128 <= off <= 127:
+            raise AsmError(f"第 {no} 行：相对取数偏移 {off:+d} 超出 ±127"
+                           f"（目标 {target:#04x}）——远取请用 LDI #标号 + LDX")
+        return off
+    if kind == "atarget":                      # ADR：写裸目标标号，偏移由汇编器算
+        target = _operand(no, "target", tok, symbols)
+        off = target - (here + 2)
+        if not -128 <= off <= 127:
+            raise AsmError(f"第 {no} 行：相对取址偏移 {off:+d} 超出 ±127"
+                           f"（目标 {target:#04x}）——远址请用 LDI #标号")
         return off
     # kind == "target"
     if _IDENT_RE.fullmatch(tok):

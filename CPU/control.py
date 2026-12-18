@@ -8,7 +8,9 @@
   a_from  A 操作数来源：IMM=操作数字节 / MEM=内存[操作数字节] /
           RF_SELF=操作码低 3 位指定的寄存器（读-改-写目的；ST 时为源寄存器）/
           RF_OTHER=操作数字节指定的寄存器 / POP=弹栈（取数即弹栈）/
-          REG_IND=内存[指针寄存器]（操作数字节指定指针寄存器——寄存器间接读）
+          REG_IND=内存[指针寄存器]（操作数字节指定指针寄存器——寄存器间接读）/
+          PC_REL=内存[下一条+偏移]（PC 相对取数——数据随代码走）/
+          PC_ADDR=下一条+偏移 本身（PC 相对取址——不碰内存，位置无关基址原料）
   alu_op  要做的 ALU 运算；None=数据直通（不经 ALU）
   b_from  B 操作数来源：ONE=常数 1 / RF_OTHER=寄存器 / None=不用
   dest    结果去向：RF=写回寄存器 / MEM=写内存 / PUSH=压栈（写即压栈）/
@@ -85,6 +87,11 @@ MICROCODE = {
     # ---- 寄存器间接寻址：地址来自指针寄存器（自修改代码的硬件替代）----
     "LDX": Signals("REG_IND", None, None, "RF",      False, None),
     "STX": Signals("RF_SELF", None, None, "MEM_IND", False, None),
+    # ---- PC 相对寻址（0xD8/0xE8 段）：数据也随代码走——PIC 完全体 ----
+    # LDR 取"下一条+偏移"格的内容（x86 RIP 相对 load / ARM literal pool）；
+    # ADR 只算地址不碰内存（ARM ADR / x86 LEA）——位置无关写的基址原料
+    "LDR": Signals("PC_REL",  None, None, "RF", False, None),
+    "ADR": Signals("PC_ADDR", None, None, "RF", False, None),
     # ---- 栈数据操作：PUSH/POP（保存/恢复现场，序言尾声的雏形）----
     "PUSH": Signals("RF_SELF", None, None, "PUSH", False, None),
     "POP":  Signals("POP",     None, None, "RF",   False, None),

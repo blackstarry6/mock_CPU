@@ -48,6 +48,10 @@ def test_encode_diff():
         check(f"{name}", assemble(f"{name} 0x42"), isa.I_JR(name, 0x40))
     check("CALL", assemble("CALL 0x42"), isa.I_CALL(0x42))
     check("CALLR 编码段 0xD0", assemble("CALLR 0x42"), isa.I_CALLR(0x42 - 2))
+    for r in range(8):                                  # LDR 0x42：偏移 = 0x42−(0+2)
+        check(f"LDR R{r}", assemble(f"LDR R{r}, [0x42]"), isa.I_LDR(r, 0x42 - 2))
+    for r in range(8):                                  # ADR 0x42：同 raddr 数学
+        check(f"ADR R{r}", assemble(f"ADR R{r}, 0x42"), isa.I_ADR(r, 0x42 - 2))
     check("RET", assemble("RET"), isa.I_RET())
     for r in range(8):
         check(f"PUSH R{r}", assemble(f"PUSH R{r}"), isa.I_PUSH(r))
@@ -133,6 +137,9 @@ def test_errors():
     check("错误含行号", raises("LDI R0, #1\nFOO", "第 2 行"), True)
     check("JR 偏移越界", raises("JR far\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
     check("CALLR 偏移越界", raises("CALLR far\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
+    check("LDR 偏移越界", raises("LDR R0, [far]\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
+    check("LDR 缺方括号", raises("LDR R0, msg", "方括号"), True)
+    check("ADR 偏移越界", raises("ADR R0, far\n.org 0xA0\nfar: HALT", "超出 ±127"), True)
     check("#标号未定义", raises("LDI R0, #nowhere", "未定义标号"), True)
 
 
@@ -317,6 +324,26 @@ def test_end_to_end():
     cpu = CPU(code); cpu.run()
     check("CALLR 递归 sum(5)=15", cpu.rf.read(1), 15)
     check("CALLR 递归 SP 归位", (cpu.sp.value, cpu.halted), (0xFC, True))
+
+    # 相对寻址端到端：PIC 块（LDR 读 + ADR/STX 写）双基址上机对账
+    src = """
+        LDR R0, [msg]      ; 相对取数：R0 = mem[下一条+偏移]
+        ADR R6, slot       ; 相对取址：R6 = slot 的位置（不碰内存）
+        LDI R1, #0x42
+        STX R1, R6         ; 位置无关写：写进自己块内的槽
+        HALT
+    msg: .db 0x5A
+    slot: .db 0
+    """
+    code = assemble(src)
+    SLOT = len(code) - 1                       # slot 是末字节
+    cpu = CPU(code); cpu.run()
+    check("PIC 块原址·读", cpu.rf.read(0), 0x5A)
+    check("PIC 块原址·写自槽", cpu.ram.read(SLOT), 0x42)
+    cpu2 = CPU(code, base=0x40); cpu2.run()    # ★ 同一字节搬到 0x40
+    check("★PIC 块搬迁·读随家走", cpu2.rf.read(0), 0x5A)
+    check("★PIC 块搬迁·写新家槽", cpu2.ram.read((0x40 + SLOT) & 0xFF), 0x42)
+    check("★PIC 块搬迁·老家无损", (cpu2.ram.read(SLOT), cpu2.halted), (0, True))
 
 
 def main():

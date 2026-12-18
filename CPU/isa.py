@@ -24,6 +24,10 @@
                                     （±127，控制流位置无关——PIC 雏形；条件顺序同 JUMPS）
     0xD0       CALLR [off]         相对调用：返回地址压栈 + 跳下一条+偏移
                                     （取 PC 魔术全成功——调用也随代码走）
+    0xD8-0xDF  LDR Rd, [off]       相对取数：Rd ← mem[下一条+带符号偏移]
+                                    （x86 RIP 相对 / ARM literal pool——数据随代码走）
+    0xE8-0xEF  ADR Rd, off         相对取址：Rd ← 下一条+带符号偏移（不碰内存）
+                                    （ARM ADR / x86 LEA——位置无关写与基址的原料）
     0xE0       CALL [target]       调用子程序（返回地址压栈）
     0xE1       RET                 返回（弹出返回地址装回 PC）
     0xF0       HALT
@@ -45,6 +49,7 @@ _LDX_BASE, _STX_BASE = 0x90, 0x98
 _ADC_BASE, _SBB_BASE = 0xA0, 0xA8     # 填操作码空洞：不动既有编码
 _UN2_BASE = 0xB0
 _JR_BASE = 0xC8
+_LDR_BASE, _ADR_BASE = 0xD8, 0xE8     # PC 相对寻址：最后两个 8 对齐族基址
 
 ALU_OPS = ("ADD", "SUB", "AND", "OR", "XOR", "MUL", "CMP")
 CARRY_OPS = ("ADC", "SBB")    # 带进位加减：独立编码段，数据通路复用 ADD/SUB
@@ -54,7 +59,7 @@ JUMPS = ("JMP", "JZ", "JNZ", "JC", "JNC", "JN", "JNN", "JV")
 JR_OPS = ("JR", "JRZ", "JRNZ", "JRC", "JRNC", "JRN", "JRNN", "JRV")   # 相对跳转族（条件顺序同 JUMPS）
 MNEMONICS = (("LDI", "MOV", "LD", "ST", "LDX", "STX") + ALU_OPS + CARRY_OPS
              + UN_OPS + UN2_OPS + JUMPS + JR_OPS
-             + ("PUSH", "POP", "CALLR", "CALL", "RET", "HALT"))
+             + ("PUSH", "POP", "CALLR", "LDR", "CALL", "RET", "ADR", "HALT"))
 
 
 # ---------- 汇编辅助：助记符 → 机器码（每条两字节） ----------
@@ -94,6 +99,12 @@ def I_CALL(target):
 
 def I_CALLR(off):
     return [OP_CALLR, off & 0xFF]   # 偏移按补码存（-128..127），同 JR 族
+
+def I_LDR(rd, off):
+    return [_LDR_BASE | (rd & 7), off & 0xFF]   # 相对取数：偏移按补码存
+
+def I_ADR(rd, off):
+    return [_ADR_BASE | (rd & 7), off & 0xFF]   # 相对取址：偏移按补码存
 
 def I_RET():
     return [OP_RET, 0]
@@ -163,6 +174,10 @@ def decode(op, arg):
         return JR_OPS[op - _JR_BASE], None, arg & 0xFF   # 偏移字节原样，按补码解读
     if op == OP_CALLR:
         return "CALLR", None, arg & 0xFF                  # 偏移字节原样，按补码解读
+    if _LDR_BASE <= op <= _LDR_BASE + 7:
+        return "LDR", op & 7, arg & 0xFF                   # 偏移字节原样，按补码解读
+    if _ADR_BASE <= op <= _ADR_BASE + 7:
+        return "ADR", op & 7, arg & 0xFF                   # 偏移字节原样，按补码解读
     if op == OP_CALL:
         return "CALL", None, arg & 0xFF
     if op == OP_RET:
@@ -193,6 +208,10 @@ def disasm(op, arg):
         return f"{name} {other - 256 if other > 127 else other:+d}"
     if name == "CALLR":
         return f"CALLR {other - 256 if other > 127 else other:+d}"
+    if name == "LDR":
+        return f"LDR R{reg}, [{other - 256 if other > 127 else other:+d}]"
+    if name == "ADR":
+        return f"ADR R{reg}, {other - 256 if other > 127 else other:+d}"
     if name == "CALL":
         return f"CALL {other:#04x}"
     if name == "RET":
