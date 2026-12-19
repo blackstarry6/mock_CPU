@@ -1,6 +1,9 @@
 """CPU 整机测试：ISA 编解码 → 单指令 → 分支 → 循环程序差分。
 
 期望值全部由 Python 原生计算生成，延续项目的差分测试风格。
+先行小站（link.py 前置）：JR/CALLR/LDR/ADR 四族的程序文本经
+assemble() 生成——偏移交给汇编器、不再手拼（相对寻址站三连翻车
+的解药）；边界/回绕用例保留手拼字节，即各组的纯字节哨兵。
 运行（项目根目录）：python -m CPU.test_cpu
 """
 import ast
@@ -10,6 +13,7 @@ from pathlib import Path
 
 from . import isa, control
 from .cpu import CPU
+from ASM.asm import assemble    # 先行小站：程序文本 → 字节，偏移由汇编器算
 
 TOTAL = 0
 FAILS = 0
@@ -34,7 +38,7 @@ def run_prog(prog, max_instr=10000):
 
 PACKAGES = ("ALU", "COMB", "SEQ", "MEM", "CPU", "ASM")
 EXPECTED_EDGES = {"COMB→ALU", "SEQ→ALU", "SEQ→COMB",
-                  "CPU→ALU", "CPU→SEQ", "CPU→MEM", "ASM→CPU"}
+                  "CPU→ALU", "CPU→SEQ", "CPU→MEM", "ASM→CPU", "CPU→ASM"}
 
 
 def _cross_package_edges():
@@ -44,6 +48,9 @@ def _cross_package_edges():
     （ASM→CPU）后没人更新——自称精确的定量断言被岁月悄悄证伪。与其
     口头承诺"耦合面收窄"，不如让测试盯住：新增一条边必须同时改这里
     和 README，耦合的扩张从"悄悄发生"变成"显式决定"。
+    第 8 条（CPU→ASM）系先行小站所立：test_cpu 用 assemble() 生成程序
+    字节（偏移不再手拼）——测试码的"源码生成器"边。内核文件（isa/
+    control/cpu）依赖方向不变，CPU↔ASM 在包级成对偶、两头皆在测试侧。
     只认 from X[.Y] import 形式（项目无裸 import 包）；相对导入（from .）
     是包内依赖；根目录示例脚本是驱动层、不在分层体系内，均不计。
     """
@@ -93,7 +100,7 @@ def test_isa():
         check(f"STX 指针R{r}", isa.decode(*isa.I_STX(2, r)), ("STX", 2, r))
     check("HALT", isa.decode(*isa.I_HALT()), ("HALT", None, None))
     check("操作码表与控制表对齐", set(isa.MNEMONICS) == set(control.MICROCODE), True)
-    check("跨包 import 边冻结（恰 7 条）", _cross_package_edges(), EXPECTED_EDGES)
+    check("跨包 import 边冻结（恰 8 条）", _cross_package_edges(), EXPECTED_EDGES)
     try:
         isa.decode(0xFE, 0)
         ok = False
@@ -683,33 +690,37 @@ def test_bitops():
 # ---------- ⑪ 相对跳转 JR 族：控制流位置无关（PIC 雏形） ----------
 
 def test_jr():
-    """JR 族：目标 = 下一条地址 + 带符号偏移；与绝对跳转共存（6502 分支族同款）。"""
+    """JR 族：目标 = 下一条地址 + 带符号偏移；与绝对跳转共存（6502 分支族同款）。
+
+    先行小站：程序文本经 assemble() 生成——偏移由汇编器从标号算出，
+    不再手拼；±127/跨 0 边界保留手拼字节，即本组的纯字节哨兵。
+    """
     # 微码：R 前缀哨兵，与绝对族条件逐一对应
     check("微码·JR 族 = R+绝对族条件",
           [control.MICROCODE[n].jump for n in isa.JR_OPS], ["R" + j for j in isa.JUMPS])
 
-    # 向前：JR +2 跳过毒药
-    cpu, _, h = run_prog(isa.I_JR("JR", 2) + isa.I_LDI(1, 0xEE) + isa.I_HALT())
+    # 向前：JR 跳过毒药（skip 标号即目标）
+    cpu, _, h = run_prog(assemble("JR skip\nLDI R1, #0xEE\nskip: HALT"))
     check("JR 向前跳过毒药", (cpu.rf.read(1), h), (0, True))
 
     # 向后：JRNZ 倒数循环与 JNZ 版差分（同一算法，只换跳转族）
-    body = (isa.I_LDI(0, 5) + isa.I_LDI(1, 0)
-            + isa.I_ALU("ADD", 1, 0) + isa.I_UN("DEC", 0))               # 循环头 0x04
-    cpu_r, _, _ = run_prog(body + isa.I_JR("JRNZ", -6) + isa.I_HALT())   # 0x0A−6 = 0x04
-    cpu_a, _, _ = run_prog(body + isa.I_JMP("JNZ", 0x04) + isa.I_HALT())
+    countdown = ("LDI R0, #5\nLDI R1, #0\nloop: ADD R1, R0\nDEC R0\n"
+                 "{jmp} loop\nHALT")
+    cpu_r, _, _ = run_prog(assemble(countdown.format(jmp="JRNZ")))
+    cpu_a, _, _ = run_prog(assemble(countdown.format(jmp="JNZ")))
     check("JRNZ 循环 ≡ JNZ 循环", (cpu_r.rf.read(1), cpu_a.rf.read(1)), (15, 15))
 
     # 条件：Z 真跳 / Z 假落空 / C=0（借位）JRNC 跳
-    setup = isa.I_LDI(0, 7) + isa.I_ALU("CMP", 0, 0)                    # Z=1，占 0x00-0x03
-    cpu, _, _ = run_prog(setup + isa.I_JR("JRZ", 2) + isa.I_LDI(1, 0xEE) + isa.I_HALT())
+    setup = "LDI R0, #7\nCMP R0, R0\n"                    # Z=1
+    cpu, _, _ = run_prog(assemble(setup + "JRZ skip\nLDI R1, #0xEE\nskip: HALT"))
     check("JRZ 条件真·跳", cpu.rf.read(1), 0)
-    cpu, _, _ = run_prog(setup + isa.I_JR("JRNZ", 2) + isa.I_LDI(1, 0xEE) + isa.I_HALT())
+    cpu, _, _ = run_prog(assemble(setup + "JRNZ skip\nLDI R1, #0xEE\nskip: HALT"))
     check("JRNZ 条件假·落空", cpu.rf.read(1), 0xEE)
-    setup = isa.I_LDI(0, 3) + isa.I_LDI(1, 5) + isa.I_ALU("CMP", 0, 1)  # C=0，占 0x00-0x05
-    cpu, _, _ = run_prog(setup + isa.I_JR("JRNC", 2) + isa.I_LDI(7, 0xEE) + isa.I_HALT())
+    setup = "LDI R0, #3\nLDI R1, #5\nCMP R0, R1\n"        # C=0（借位）
+    cpu, _, _ = run_prog(assemble(setup + "JRNC skip\nLDI R7, #0xEE\nskip: HALT"))
     check("JRNC 借位·跳", cpu.rf.read(7), 0)
 
-    # 偏移边界：+127 与 −128（目标格直接烧 HALT）
+    # 偏移边界：+127 与 −128（目标格直接烧 HALT——字节哨兵，保留手拼）
     cpu = CPU(isa.I_JR("JR", 127))                                       # 0x02+127 = 0x81
     cpu.ram.data[0x81] = 0xF0
     cpu.run()
@@ -719,56 +730,57 @@ def test_jr():
     cpu.run()
     check("JR −128 边界", (cpu.pc.value, cpu.halted), (0x12, True))
 
-    # 跨 0 回绕：0x00 处 JR −4 → 0x02−4 = 0xFE（mod 256）
+    # 跨 0 回绕：0x00 处 JR −4 → 0x02−4 = 0xFE（mod 256）（字节哨兵）
     cpu = CPU(isa.I_JR("JR", -4))
     cpu.ram.data[0xFE] = 0xF0
     cpu.run()
     check("JR 跨 0 回绕", (cpu.pc.value, cpu.halted), (0xFE, True))
 
-    # JR 不动标志（同绝对跳转）
-    prog = (isa.I_LDI(0, 255) + isa.I_LDI(1, 1) + isa.I_ALU("ADD", 0, 1)  # C=1、Z=1
-            + isa.I_JR("JR", 0) + isa.I_HALT())
+    # JR 不动标志（同绝对跳转；跳到下一条 = 偏移 0）
+    prog = assemble("LDI R0, #255\nLDI R1, #1\nADD R0, R1\n"
+                    "JR next\nnext: HALT")                # C=1、Z=1 照旧
     cpu, _, _ = run_prog(prog)
     check("JR 不动标志", (cpu.flags()["C"], cpu.flags()["Z"]), (1, 1))
 
     # ★ 位置无关：同一块 JR 代码摆在 0x00 与 0x40，行为一致
-    blk = body + isa.I_JR("JRNZ", -6) + isa.I_HALT()
+    blk = assemble(countdown.format(jmp="JRNZ"))
     cpu_lo, _, _ = run_prog(blk)
     cpu_hi, _, _ = run_prog(isa.I_JMP("JMP", 0x40) + [0] * (0x40 - 2) + blk)
     check("★位置无关·两基址同结果", (cpu_lo.rf.read(1), cpu_hi.rf.read(1)), (15, 15))
 
 
 def test_callr():
-    """相对调用 CALLR：CALL 的压栈半 + JR 的相对半——调用随代码走（PIC 调用）。"""
+    """相对调用 CALLR：CALL 的压栈半 + JR 的相对半——调用随代码走（PIC 调用）。
+
+    先行小站：程序文本经 assemble() 生成（CALLR 写目标标号）；
+    +127 边界保留手拼字节，即本组纯字节哨兵。
+    """
     # 微码：RCALL 哨兵（CALL 加 R 前缀，JR 族 R 惯例的延续）
     check("微码·CALLR = RCALL", control.MICROCODE["CALLR"].jump, "RCALL")
 
     # 基本调用：向前调 sub，返回点正确 + SP 归位
-    # 布局：LDI 0x00 | CALLR +2 0x02 | HALT 0x04 | sub: LDI 0x06, RET 0x08
-    prog = (isa.I_LDI(2, 0) + isa.I_CALLR(2) + isa.I_HALT()
-            + isa.I_LDI(2, 0x55) + isa.I_RET())
+    # 布局：LDI 0x00 | CALLR 0x02 | HALT 0x04 | sub: LDI 0x06, RET 0x08
+    prog = assemble("LDI R2, #0\nCALLR sub\nHALT\nsub: LDI R2, #0x55\nRET")
     cpu, _, h = run_prog(prog)
     check("基本调用·执行", cpu.rf.read(2), 0x55)
     check("基本调用·返回点与停机", (cpu.pc.value, h, cpu.sp.value), (4, True, SP_EMPTY))
 
     # 负偏移：向后调用低址 sub（JMP 先越过 sub 到 main）
-    # 布局：JMP 0x06 0x00 | sub: LDI 0x02, RET 0x04 | main: CALLR -6 0x06, HALT 0x08
-    prog = (isa.I_JMP("JMP", 0x06) + isa.I_LDI(2, 0x55) + isa.I_RET()
-            + isa.I_CALLR(-6) + isa.I_HALT())
+    # 布局：JMP 0x00→main 0x06 | sub: LDI 0x02, RET 0x04 | main: CALLR 0x06, HALT 0x08
+    prog = assemble("JMP main\nsub: LDI R2, #0x55\nRET\nmain: CALLR sub\nHALT")
     cpu, _, h = run_prog(prog)
     check("负偏移·执行与归位", (cpu.rf.read(2), h, cpu.sp.value), (0x55, True, SP_EMPTY))
 
     # 嵌套：CALLR→CALLR→RET×2，返回地址 LIFO 照旧
-    prog = (isa.I_LDI(3, 1) + isa.I_CALLR(4) + isa.I_HALT() + isa.I_HALT()
-            + isa.I_UN("INC", 3) + isa.I_CALLR(4) + isa.I_RET() + isa.I_HALT()
-            + isa.I_UN("INC", 3) + isa.I_RET())
+    prog = assemble("LDI R3, #1\nCALLR sub1\nHALT\n"
+                    "sub1: INC R3\nCALLR sub2\nRET\nsub2: INC R3\nRET")
     cpu, _, h = run_prog(prog)
     check("嵌套两层·LIFO 解开", (cpu.rf.read(3), h, cpu.sp.value), (3, True, SP_EMPTY))
 
     # 等价性差分：CALL 版与 CALLR 版原地跑，寄存器终态全等
-    sub = (isa.I_LDI(2, 0x33) + isa.I_UN("INC", 2) + isa.I_RET())       # 6 字节，头在 0x04
-    prog_abs = isa.I_CALL(4) + isa.I_HALT() + sub                       # CALL 目标=sub 头
-    prog_rel = isa.I_CALLR(2) + isa.I_HALT() + sub                      # 0x02+2=0x04
+    sub = "sub: LDI R2, #0x33\nINC R2\nRET"               # 两版共用同一 sub 文本
+    prog_abs = assemble("CALL sub\nHALT\n" + sub)         # CALL 目标=sub 头
+    prog_rel = assemble("CALLR sub\nHALT\n" + sub)
     cpu_a, _, h_a = run_prog(prog_abs)
     cpu_r, _, h_r = run_prog(prog_rel)
     check("等价差分·两种调用终态一致",
@@ -789,14 +801,14 @@ def test_callr():
     check("★搬迁后·CALL 版死", cpu_a1.halted, False)
 
     # 取 PC 魔术全成功：CALLR next + 读栈 → R0 = 真实当前位置（副本上也对）
-    # 布局：CALLR +0 0x00 | next: LD 0x02 | 停 0x04
-    prog = isa.I_CALLR(0) + isa.I_LD(0, 0xFB) + isa.I_HALT()   # 栈顶=SP+1 后的旧栈顶格
+    # 布局：CALLR 0x00 | next: LD 0x02 | 停 0x04；读首层压栈格 0xFB（空栈 0xFC）
+    prog = assemble("CALLR next\nnext: LD R0, [0xFB]\nHALT")
     cpu0, _, _ = run_prog(prog)
     check("取PC·原址", cpu0.rf.read(0), 0x02)
     cpu1 = CPU(prog, base=0x40); cpu1.run()
     check("★取PC·搬迁后自动是新家地址", cpu1.rf.read(0), 0x42)
 
-    # 边界：+127 调用（目标格烧 RET），返回后 HALT
+    # 边界：+127 调用（目标格烧 RET），返回后 HALT（字节哨兵，保留手拼）
     prog = isa.I_CALLR(127) + isa.I_HALT()              # 目标 0x02+127 = 0x81
     cpu = CPU(prog)
     cpu.ram.data[0x81:0x83] = [0xE1, 0x00]              # RET
@@ -805,34 +817,41 @@ def test_callr():
 
 
 def test_reladdr():
-    """PC 相对寻址 LDR/ADR：数据随代码走——PIC 完全体的数据半边。"""
+    """PC 相对寻址 LDR/ADR：数据随代码走——PIC 完全体的数据半边。
+
+    先行小站：程序文本经 assemble() 生成（LDR 写 [标号]、ADR 写裸标号
+    ——偏移全由汇编器算；四字节表求和正是当年 +14/+13/+10/+7 手拼
+    三连翻车现场）；+127 边界与 _rel 回绕单元保留手拼/直测，即本组
+    字节哨兵。
+    """
     # 微码：入口哨兵对齐（LDR 取内容 / ADR 只算地址）
     check("微码·LDR = PC_REL", control.MICROCODE["LDR"].a_from, "PC_REL")
     check("微码·ADR = PC_ADDR", control.MICROCODE["ADR"].a_from, "PC_ADDR")
 
     # 基本取数：向前偏移取数据、负偏移取到指令字节本身（数据与代码同住一块）
-    # 布局：LDR 0x00(k=+4→0x06) | LDR 0x02(k=-2→0x02 自身格) | HALT 0x04 | 数据 0x06
-    prog = (isa.I_LDR(0, 4) + isa.I_LDR(1, -2) + isa.I_HALT() + [0x77, 0x00])
+    # 布局：LDR 0x00 | here: LDR 0x02（负偏移指回自身格） | HALT 0x04 | data 0x06
+    prog = assemble("LDR R0, [data]\nhere: LDR R1, [here]\nHALT\n"
+                    "data: .db 0x77")
     cpu, _, h = run_prog(prog)
     check("LDR 向前·取数据", cpu.rf.read(0), 0x77)
     check("LDR 负偏移·取指令字节", cpu.rf.read(1), 0xD9)
     check("LDR 不动标志", h, True)
 
     # ADR 取址精确值：R6 = 下一条 + 偏移（不碰内存——数据格留给 LDR 验证）
-    prog = (isa.I_ADR(6, 2) + isa.I_HALT() + [0x5A, 0x00])
+    prog = assemble("ADR R6, data\nHALT\ndata: .db 0x5A")
     cpu, _, _ = run_prog(prog)
     check("ADR 取址·精确值", cpu.rf.read(6), 0x04)
 
     # ★ 位置无关双基址（THE 活证据）：同一块字节 0x00 与 0x40，数据随块走
-    blk = isa.I_LDR(0, 2) + isa.I_HALT() + [0x5A, 0x00]    # R0 = mem[0x02+2]
+    blk = assemble("LDR R0, [data]\nHALT\ndata: .db 0x5A")    # R0 = mem[data]
     cpu_lo, _, _ = run_prog(blk)
     cpu_hi = CPU(blk, base=0x40); cpu_hi.run()
     check("★LDR 双基址·同数据", (cpu_lo.rf.read(0), cpu_hi.rf.read(0)), (0x5A, 0x5A))
 
     # ★ ADR+STX 位置无关写：写进自己块内的槽——新家槽更新、老家无损
     # 布局：ADR 0x00 | LDI 0x02 | STX 0x04 | HALT 0x06 | slot 0x08
-    prog = (isa.I_ADR(6, 6) + isa.I_LDI(1, 0x42) + isa.I_STX(1, 6)
-            + isa.I_HALT() + [0x00, 0x00])
+    prog = assemble("ADR R6, slot\nLDI R1, #0x42\nSTX R1, R6\nHALT\n"
+                    "slot: .db 0")
     SLOT = 8
     cpu, _, _ = run_prog(prog)
     check("ADR+STX·写进自己槽", cpu.ram.read(SLOT), 0x42)
@@ -840,7 +859,7 @@ def test_reladdr():
     check("★搬迁后写新家槽", cpu2.ram.read((0x40 + SLOT) & 0xFF), 0x42)
     check("★老家槽无损", cpu2.ram.read(SLOT), 0x00)
 
-    # 偏移边界：+127 取数（数据格烧在目标处）；跨 0 回绕（指令在 0xFE，目标负偏移）
+    # 偏移边界：+127 取数（数据格烧在目标处，字节哨兵保留手拼）
     prog = isa.I_LDR(0, 127) + isa.I_HALT()               # 目标 0x02+127 = 0x81
     cpu = CPU(prog)
     cpu.ram.data[0x81] = 0x33
@@ -853,13 +872,16 @@ def test_reladdr():
     check("LDR 回绕数学·_rel 单元", cpu._rel(-3), 0xFE)
 
     # 四字节表求和差分：LDR 按表求和 vs Python 现算（表在指令流后、随块搬迁）
-    # 布局：LDR 0x00 | LDR 0x02 | ADD 0x04 | LDR 0x06 | ADD 0x08 | LDR 0x0A | ADD 0x0C
-    #      | HALT 0x0E | 表头 0x10（八条指令 16 字节）
-    # 逐条偏移（从下一条量起）：0x00→+14、0x02→+13、0x06→+10、0x0A→+7
+    #   汇编器无表达式语法（[tab+1] 非法）——表项各立标号、单字节 .db 链
+    #   布局：八条指令 16 字节、表头 0x10；偏移 +14/+13/+10/+7 全由标号算出
     tab = [3, 1, 4, 1]
-    prog = (isa.I_LDR(0, 14) + isa.I_LDR(1, 13) + isa.I_ALU("ADD", 0, 1)
-            + isa.I_LDR(1, 10) + isa.I_ALU("ADD", 0, 1)
-            + isa.I_LDR(1, 7) + isa.I_ALU("ADD", 0, 1) + isa.I_HALT() + tab)
+    text = ("LDR R0, [tab0]\n"
+            "LDR R1, [tab1]\nADD R0, R1\n"
+            "LDR R1, [tab2]\nADD R0, R1\n"
+            "LDR R1, [tab3]\nADD R0, R1\n"
+            "HALT\n"
+            + "".join(f"tab{i}: .db {v}\n" for i, v in enumerate(tab)))
+    prog = assemble(text)
     want = sum(tab)
     cpu, _, h = run_prog(prog)
     check("四字节表求和·原址", (cpu.rf.read(0), h), (want, True))

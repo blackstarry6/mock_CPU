@@ -79,9 +79,11 @@
 ```
 
 三条架构铁律：依赖严格单向（部件包不知道 CPU 的存在）；isa/control
-不依赖任何部件（纯规格，换实现不动规格）；跨包 import 仅 7 条
-（COMB→ALU、SEQ→ALU/COMB、CPU→ALU/SEQ/MEM、ASM→CPU——耦合面刻意
-收窄，边集由 test_cpu 断言冻结，新增耦合必须显式改表）。
+不依赖任何部件（纯规格，换实现不动规格）；跨包 import 仅 8 条
+（COMB→ALU、SEQ→ALU/COMB、CPU→ALU/SEQ/MEM、ASM→CPU、CPU→ASM
+——前 7 条为机器与工具环既有边，第 8 条 CPU→ASM 是 test_cpu 用
+assemble() 生成程序字节的测试侧边（先行小站）；耦合面刻意收窄，
+边集由 test_cpu 断言冻结，新增耦合必须显式改表）。
 
 一条指令的旅程（`CPU.step()` 五步，声明与提交分离）：
 
@@ -120,6 +122,7 @@ CPU 476——底层全绿，上层失败只需查上层。
 ## 运行（包结构：全部在项目根目录、用 -m 运行）
 
 ```bash
+python run_all.py           # 全量回归一键入口：8 套测试 + 全部示例程序（约 25 秒）
 python -m CPU.cpu           # 整机演示：带指令跟踪的累加循环
 python -m CPU.test_cpu      # CPU 测试（含斐波那契等循环程序差分，约 3 秒）
 python -m ASM.test_asm      # 汇编器测试（311 项断言，瞬时）
