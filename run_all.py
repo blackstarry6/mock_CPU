@@ -6,8 +6,8 @@
 命令即全量回归。
 
 判据分层（诚实优先）：
-  测试层（8 套）    returncode 硬判——套件自带 sys.exit(1)，崩/挂/错全抓
-  示例层（14 任 + 化石 6）returncode 只能抓崩溃/异常退出；账本型程序
+  测试层（9 套）    returncode 硬判——套件自带 sys.exit(1)，崩/挂/错全抓
+  示例层（15 任 + 化石 6）returncode 只能抓崩溃/异常退出；账本型程序
                    失败签名 = "失败"二字（N 例失败 ✗ / N 组失败 ✗ /
                    N 项失败 ✗——逐幕失败也要抓，fourth_v3 失败打在第一幕、
                    尾部只剩收官叙事）：任意位置 "失败 ✗" 连写为账本失败，
@@ -30,14 +30,16 @@ import subprocess
 import sys
 import time
 
-TESTS = ["CPU.test_cpu", "ASM.test_asm", "ALU.test_alu", "COMB.test_comb",
-         "SEQ.test_seq", "SEQ.test_register_file", "SEQ.test_pc", "MEM.test_ram"]
+TESTS = ["CPU.test_cpu", "ASM.test_asm", "ASM.test_link", "ALU.test_alu",
+         "COMB.test_comb", "SEQ.test_seq", "SEQ.test_register_file",
+         "SEQ.test_pc", "MEM.test_ram"]
 
 PROGRAMS = ["first_program.py", "second_hello.py", "third_screen.py",
             "fourth_multibyte.py", "fifth_division.py", "sixth_munch.py",
             "seventh_corewar.py", "eighth_echo.py", "ninth_snake.py",
             "tenth_acceptance.py", "eleventh_guess.py", "twelfth_jr.py",
-            "thirteenth_callr.py", "fourteenth_reladdr.py"]
+            "thirteenth_callr.py", "fourteenth_reladdr.py",
+            "fifteenth_linker.py"]
 
 FOSSILS = ["fourth_multibyte_v2.py", "fourth_multibyte_v3.py", "sixth_munch_v2.py",
            "ninth_snake_v1_1.py", "ninth_snake_v1_2.py", "ninth_snake_v1_3.py"]
@@ -73,7 +75,7 @@ def main():
     print("① 测试套件（returncode 硬判）")
     for mod in TESTS:
         _run(mod, ["-m", mod], failures)
-    print("② 示例程序（现任 14——returncode + 失败签名扫描）")
+    print("② 示例程序（现任 15——returncode + 失败签名扫描）")
     for prog in PROGRAMS:
         _run(prog, [prog], failures)
     print("③ 教学化石（历史版本照跑，同门槛）")

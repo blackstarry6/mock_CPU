@@ -14,10 +14,23 @@
 两遍扫描：第一遍定位（位置计数器 LC 数地址、建符号表），第二遍生成
 （查表填跳转目标）。编码规则的单一事实源在 isa.py——本模块全部经
 isa.I_* 编码，不重复实现任何编码。程序映像从地址 0 开始。
+
+两种汇编态（link.py 站起）：
+  assemble()        严格态：单程序、映像从 0、未定义标号即错——
+                    "没有链接器的 a.out 时代汇编器"，既有程序全走这条
+  assemble_module() 模块态：不假设基址 0，产出 ObjModule（.om）——
+                    已定义标号的绝对引用记 relocs（字节装模块内偏移，
+                    链接时 +基址）；未定义标号按外部符号记 refs（字节
+                    填 0 占位，链接时 +解析地址）；相对指令
+                    （JR/CALLR/LDR/ADR）引用外部标号 → 报错（偏移依赖
+                    两模块间距离，汇编期算不出，mini 链接器不做
+                    跨模块相对）。严格态零变化：sink 默认 None，记账
+                    路径在 assemble() 里不可达。
 """
 import re
 
 from CPU import isa
+from .objfmt import ObjModule, Ref   # 模块态产物：字节 + 两张账（包内依赖）
 
 
 class AsmError(Exception):
@@ -65,6 +78,23 @@ _SIGS["HALT"] = ((), isa.I_HALT)
 
 _LABEL_RE = re.compile(r"^([A-Za-z_]\w*)\s*:\s*(.*)$")
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+class _ModuleSink:
+    """模块态记账员：绝对引用的欠账（ref）与搬家说明（reloc）。
+
+    只在三个绝对分支的顶层调用里使用；相对分支解析符号值的递归调用
+    不带 sink——相对字节不记账（位置无关，链接器永不修）。
+    """
+
+    def __init__(self):
+        self.refs, self.relocs = [], []
+
+    def ref(self, at, sym):
+        self.refs.append(Ref(at, sym))
+
+    def reloc(self, at):
+        self.relocs.append(at)
 
 
 # ---------- 解析 ----------
@@ -146,29 +176,42 @@ def _pass1(stmts):
 
 # ---------- 第二遍：生成（查表编码） ----------
 
-def _operand(no, kind, tok, symbols, here=0):
+def _operand(no, kind, tok, symbols, here=0, sink=None):
     if kind == "reg":
         return _reg(no, tok)
     if kind == "imm":
         if not tok.startswith("#"):
             raise AsmError(f"第 {no} 行：立即数需要 # 前缀（如 #5），得到 {tok!r}")
         inner = tok[1:].strip()
-        if _IDENT_RE.fullmatch(inner):         # #标号：取标号地址作立即数
+        if _IDENT_RE.fullmatch(inner):         # #标号：取标号地址作立即数（绝对引用）
             if inner not in symbols:
-                raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
+                if sink is None:
+                    raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
+                sink.ref(here + 1, inner)      # 外部符号：占位 0，链接期修
+                return 0
+            if sink is not None:
+                sink.reloc(here + 1)           # 本模块符号：装偏移，链接期 +基址
             return symbols[inner]
         return _num(no, inner)
     if kind == "addr":
         if not (tok.startswith("[") and tok.endswith("]")):
             raise AsmError(f"第 {no} 行：地址需要方括号（如 [0x80]），得到 {tok!r}")
         inner = tok[1:-1].strip()
-        if _IDENT_RE.fullmatch(inner):         # [标号] 也允许
+        if _IDENT_RE.fullmatch(inner):         # [标号] 也允许（绝对引用）
             if inner not in symbols:
-                raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
+                if sink is None:
+                    raise AsmError(f"第 {no} 行：未定义标号 {inner!r}")
+                sink.ref(here + 1, inner)
+                return 0
+            if sink is not None:
+                sink.reloc(here + 1)
             return symbols[inner]
         return _num(no, inner)
     if kind == "rtarget":                      # JR 族：写目标，偏移由汇编器算
-        target = _operand(no, "target", tok, symbols)
+        if sink is not None and _IDENT_RE.fullmatch(tok) and tok not in symbols:
+            raise AsmError(f"第 {no} 行：相对跳转不支持跨模块（标号 {tok!r} "
+                           f"未在本模块定义）——跨模块请用绝对 JMP（链接器可修）")
+        target = _operand(no, "target", tok, symbols)   # 递归不带 sink：相对字节不记账
         off = target - (here + 2)              # 从下一条指令量起（6502 同款）
         if not -128 <= off <= 127:
             raise AsmError(f"第 {no} 行：相对跳转偏移 {off:+d} 超出 ±127"
@@ -178,6 +221,9 @@ def _operand(no, kind, tok, symbols, here=0):
         if not (tok.startswith("[") and tok.endswith("]")):
             raise AsmError(f"第 {no} 行：相对取数需要方括号（如 [msg]），得到 {tok!r}")
         inner = tok[1:-1].strip()
+        if sink is not None and _IDENT_RE.fullmatch(inner) and inner not in symbols:
+            raise AsmError(f"第 {no} 行：相对取数不支持跨模块（标号 {inner!r} "
+                           f"未在本模块定义）——跨模块请用 LDI #标号 + LDX")
         target = _operand(no, "target", inner, symbols)
         off = target - (here + 2)
         if not -128 <= off <= 127:
@@ -185,21 +231,29 @@ def _operand(no, kind, tok, symbols, here=0):
                            f"（目标 {target:#04x}）——远取请用 LDI #标号 + LDX")
         return off
     if kind == "atarget":                      # ADR：写裸目标标号，偏移由汇编器算
+        if sink is not None and _IDENT_RE.fullmatch(tok) and tok not in symbols:
+            raise AsmError(f"第 {no} 行：相对取址不支持跨模块（标号 {tok!r} "
+                           f"未在本模块定义）——跨模块请用 LDI #标号")
         target = _operand(no, "target", tok, symbols)
         off = target - (here + 2)
         if not -128 <= off <= 127:
             raise AsmError(f"第 {no} 行：相对取址偏移 {off:+d} 超出 ±127"
                            f"（目标 {target:#04x}）——远址请用 LDI #标号")
         return off
-    # kind == "target"
+    # kind == "target"（绝对跳转/调用目标）
     if _IDENT_RE.fullmatch(tok):
         if tok not in symbols:
-            raise AsmError(f"第 {no} 行：未定义标号 {tok!r}")
+            if sink is None:
+                raise AsmError(f"第 {no} 行：未定义标号 {tok!r}")
+            sink.ref(here + 1, tok)
+            return 0
+        if sink is not None:
+            sink.reloc(here + 1)
         return symbols[tok]
     return _num(no, tok)
 
 
-def _pass2(stmts, symbols):
+def _pass2(stmts, symbols, sink=None):
     out = []
     for st in stmts:
         if st.mnemonic is None:
@@ -213,16 +267,31 @@ def _pass2(stmts, symbols):
                 out.extend(_db_bytes(st.no, item))
             continue
         kinds, enc = _SIGS[st.mnemonic]
-        args = [_operand(st.no, k, t, symbols, len(out))   # len(out) 即当前地址
+        args = [_operand(st.no, k, t, symbols, len(out), sink)  # len(out) 即当前地址
                 for k, t in zip(kinds, st.ops)]
         out.extend(enc(*args))
     return out
 
 
 def assemble(source):
-    """汇编源文本 → 机器码字节列表（映像从地址 0 起）。"""
+    """严格态：汇编源文本 → 机器码字节列表（映像从地址 0 起）。"""
     stmts = _parse(source)
     return _pass2(stmts, _pass1(stmts))
+
+
+def assemble_module(source, name="main"):
+    """模块态：汇编源文本 → ObjModule（不假设基址 0）。
+
+    code 里的字节全是模块内偏移语义（占位 0 或模块内标号偏移），
+    链接器 link() 负责三步（布局/解析/回填）把它们装配成绝对映像。
+    .org 在模块态表示"模块内偏移定位"（链接后落 基址+org），与严格态
+    拼接语义有别——模块化时代的库（dec_io 等）不用 .org。
+    """
+    stmts = _parse(source)
+    symbols = _pass1(stmts)
+    sink = _ModuleSink()
+    code = _pass2(stmts, symbols, sink)
+    return ObjModule(name, code, symbols, sink.refs, sink.relocs)
 
 
 def assemble_file(path):
@@ -231,18 +300,44 @@ def assemble_file(path):
 
 
 if __name__ == "__main__":
-    # CLI：python -m ASM.asm 源文件.asm [--run]
-    #   默认：汇编并打印机器码 + 反汇编（只翻译，不执行）
+    # CLI：python -m ASM.asm 源文件.asm [--run] [--om 输出.om]
+    #   默认：严格态汇编并打印机器码 + 反汇编（只翻译，不执行）
     #   --run：翻译后直接上机执行（带指令跟踪），打印最终状态
+    #   --om：模块态汇编并落盘目标模块（"分发"动作——dec_io 从文本库
+    #         变字节库；与 --run 互斥：含外部引用的模块要先链接才能跑）
     import sys
 
     from CPU.isa import disasm
 
     run = "--run" in sys.argv
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    om_out = None
+    if "--om" in sys.argv:
+        i = sys.argv.index("--om")
+        if i + 1 >= len(sys.argv):
+            print("--om 需要跟一个输出路径（如 dec_io.om）")
+            sys.exit(2)
+        om_out = sys.argv[i + 1]
+        if run:
+            print("--run 与 --om 互斥：目标模块先链接（ASM.link）再上机")
+            sys.exit(2)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")
+            and a != om_out]
     if len(args) != 1:
-        print("用法：python -m ASM.asm 源文件.asm [--run]")
+        print("用法：python -m ASM.asm 源文件.asm [--run] [--om 输出.om]")
         sys.exit(2)
+
+    if om_out:
+        from pathlib import Path
+
+        from . import objfmt
+
+        with open(args[0], encoding="utf-8") as f:
+            mod = assemble_module(f.read(), name=Path(om_out).stem)
+        objfmt.save(mod, om_out)
+        print(f"{args[0]} → {om_out}：{len(mod.code)} 字节，"
+              f"符号 {len(mod.symbols)}，外部引用 {len(mod.refs)}，"
+              f"重定位点 {len(mod.relocs)}")
+        sys.exit(0)
 
     code = assemble_file(args[0])
 
