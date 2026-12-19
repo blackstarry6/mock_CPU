@@ -16,6 +16,11 @@
 内存：被除数 0xA0，除数 0xA1 → 商 0xB0，余数 0xB1（除数为 0 是
 未定义行为，与真机一致，本程序不测试）。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from CPU import isa
 from CPU.cpu import CPU
 

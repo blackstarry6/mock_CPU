@@ -10,6 +10,11 @@
   以阈值 t 扫描：值 < t 的格点亮。t 逐帧上升，花纹层层生长、全亮、坍缩重来，
   就是当年那口"啃"。程序与显示异步解耦 = PDP-1 的 CRT 持续刷新、程序只写内存。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import time
 
 from CPU import isa

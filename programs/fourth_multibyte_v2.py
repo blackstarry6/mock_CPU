@@ -18,6 +18,11 @@ ADC = "加完顺手吃掉上次的进位"，C 标志在字节之间自动接力�
 和=0xB0~B2，差=0xB4~B6）；第二/三幕 A32=0xC0~C3，B32=0xC4~C7，
 和=0xC8~CC（最高进位在 0xCC）。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from CPU import isa
 from CPU.cpu import CPU
 

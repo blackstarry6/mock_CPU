@@ -14,6 +14,11 @@ C64 式的显存模型：内存里的一片区域（0x90~0x9F 共 16 字节）"�
 （'·' → '#'），驱动端每圈渲染一次——可以看到屏幕被"就地"更新，这是
 帧缓冲相对流式输出的本质能力（能改写历史，而不只是往下追加）。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import time
 
 from CPU import isa

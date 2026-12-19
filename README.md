@@ -41,38 +41,38 @@
     `sub_demo.asm`（递归求和）、`pushpop_demo.asm`（PUSH/POP 阶乘）示例
   - `dec_io.asm` 十进制 I/O 程序库（div10 / print_dec / parse_dec / lfsr——
     项目第一个库文件：源码拼接与 .om 目标码分发双轨）
-- `first_program.py` — 入门示例：带指令跟踪的阶乘循环程序（见「第一个程序」）
-- `second_hello.py` — 第二个示例：内存映射 I/O + 自修改代码打印字符串（见「第二个程序」）
-- `third_screen.py` — 第三个示例：帧缓冲"屏幕" + 字符流/回车端口（见「第三个程序」）
-- `fourth_multibyte.py` — 第四个示例：16 位多字节加减法，手工传递进位（见「第四个程序」）
-- `fourth_multibyte_v2.py` — 第四示例的 ADC/SBB 版：16 位 76→25 条、32 位展开链、
+- `programs/first_program.py` — 入门示例：带指令跟踪的阶乘循环程序（见「第一个程序」）
+- `programs/second_hello.py` — 第二个示例：内存映射 I/O + 自修改代码打印字符串（见「第二个程序」）
+- `programs/third_screen.py` — 第三个示例：帧缓冲"屏幕" + 字符流/回车端口（见「第三个程序」）
+- `programs/fourth_multibyte.py` — 第四个示例：16 位多字节加减法，手工传递进位（见「第四个程序」）
+- `programs/fourth_multibyte_v2.py` — 第四示例的 ADC/SBB 版：16 位 76→25 条、32 位展开链、
   指针循环翻车现场（INC/DEC 重写 C，该缺陷已修复——程序原地算对）三幕
   （见「第四个程序」v2 小节）
-- `fourth_multibyte_v3.py` — 第四示例的指针循环版：翻车程序复活差分验收、
+- `programs/fourth_multibyte_v3.py` — 第四示例的指针循环版：翻车程序复活差分验收、
   立此存照、任意位宽（实测 256 位）与空间/时间账本（见「第四个程序」v3 小节）
-- `fifth_division.py` — 第五个示例：软件除法（移位相减恢复余数法，121 组矩阵差分）（见「第五个程序」）
-- `sixth_munch.py` — 第六个示例：XOR 花纹（Munching Squares，1962 PDP-1 demo 祖师爷）（见「第六个程序」）
-- `sixth_munch_v2.py` — 第六示例的寄存器间接版：同一张表新旧两机制逐字节差分（547→483 条）
-- `seventh_corewar.py` — 第七个示例：Core War 核心大战——蠕虫 vs 轰炸机共享内存决斗（见「第七个程序」）
-- `eighth_echo.py` — 第八个示例：输入端口 0xFC 开通——回声机与按键分支（见「第八个程序」）
-- `ninth_snake.py` — 第九个示例：贪吃蛇（复古模式 ~1 FPS）——键盘 + 帧缓冲首次合体，差分自校验（见「第九个程序」）
-- `ninth_snake_v1_1.py` — 第九示例修复版：防掉头双变量防线 + 死亡拍单帧渲染 + 方向仪表盘，三幕验收（回归/立此存照/修复证明）（见「第九个程序」v1.1 小节）
-- `ninth_snake_v1_2.py` — 第九示例 v1.2：★ 修复——循环重排为 tick→sample→render，转向等待窗口可视化
-- `ninth_snake_v1_3.py` — 第九示例 v1.3：固定步长累加器（方案③）——游戏速度与机器速度解耦，默认 3 拍/秒
-- `tenth_acceptance.py` — 第十个示例：验收程序——冒泡排序 + 十进制打印，源码主体为
+- `programs/fifth_division.py` — 第五个示例：软件除法（移位相减恢复余数法，121 组矩阵差分）（见「第五个程序」）
+- `programs/sixth_munch.py` — 第六个示例：XOR 花纹（Munching Squares，1962 PDP-1 demo 祖师爷）（见「第六个程序」）
+- `programs/sixth_munch_v2.py` — 第六示例的寄存器间接版：同一张表新旧两机制逐字节差分（547→483 条）
+- `programs/seventh_corewar.py` — 第七个示例：Core War 核心大战——蠕虫 vs 轰炸机共享内存决斗（见「第七个程序」）
+- `programs/eighth_echo.py` — 第八个示例：输入端口 0xFC 开通——回声机与按键分支（见「第八个程序」）
+- `programs/ninth_snake.py` — 第九个示例：贪吃蛇（复古模式 ~1 FPS）——键盘 + 帧缓冲首次合体，差分自校验（见「第九个程序」）
+- `programs/ninth_snake_v1_1.py` — 第九示例修复版：防掉头双变量防线 + 死亡拍单帧渲染 + 方向仪表盘，三幕验收（回归/立此存照/修复证明）（见「第九个程序」v1.1 小节）
+- `programs/ninth_snake_v1_2.py` — 第九示例 v1.2：★ 修复——循环重排为 tick→sample→render，转向等待窗口可视化
+- `programs/ninth_snake_v1_3.py` — 第九示例 v1.3：固定步长累加器（方案③）——游戏速度与机器速度解耦，默认 3 拍/秒
+- `programs/tenth_acceptance.py` — 第十个示例：验收程序——冒泡排序 + 十进制打印，源码主体为
   .asm 文本、微型调用约定、栈的两种真实用法（见「第十个程序」）
-- `eleventh_guess.py` — 第十一个示例：猜数字——人猜机 / 机猜人两幕对话机，
+- `programs/eleventh_guess.py` — 第十一个示例：猜数字——人猜机 / 机猜人两幕对话机，
   parse_dec 对偶 print_dec、二分 7 问 + 说谎检测（见「第十一个程序」）
-- `twelfth_jr.py` — 第十二个示例：相对跳转 JR——位置无关的两个实验、块状 imp
+- `programs/twelfth_jr.py` — 第十二个示例：相对跳转 JR——位置无关的两个实验、块状 imp
   零补丁迁徙、取 PC 魔术半成功（见「第十二个程序」）
-- `thirteenth_callr.py` — 第十三个示例：相对调用 CALLR——半成功复现与翻案
+- `programs/thirteenth_callr.py` — 第十三个示例：相对调用 CALLR——半成功复现与翻案
   （同一字节搬迁后绝对版死、相对版活，取 PC 值自动是新家地址）、PIC 块
   LFSR 三基址闭环（见「第十三个程序」）
-- `fourteenth_reladdr.py` — 第十四个示例：相对数据寻址 LDR/ADR——读的
+- `programs/fourteenth_reladdr.py` — 第十四个示例：相对数据寻址 LDR/ADR——读的
   翻案（绝对版取空格子/LDR 版取新家字符串）、写的翻案（ADR+STX 落新家
   老家无损）、自搬家闭环（零绝对字节块复制→副本复活→自报新家地址）
   （见「第十四个程序」）
-- `fifteenth_linker.py` — 第十五个示例：多模块链接——拼接时代回放、
+- `programs/fifteenth_linker.py` — 第十五个示例：多模块链接——拼接时代回放、
   dec_io 落盘 .om 分发 + link 三步装配（与拼接版逐字节差分）、搬家
   字节立此存照（驱动欠账回填 / 库重定位 +基址 / 纯 PIC 块零补丁）
   （见「第十五个程序」）
@@ -134,6 +134,7 @@ CPU 476、工具环 ASM 311+53——底层全绿，上层失败只需查上层�
 
 ```bash
 python run_all.py           # 全量回归一键入口：9 套测试 + 全部示例程序（约 25 秒）
+# 示例程序已归档 programs/ 子目录：python programs/xxx.py（run_all 内部即此形态）
 python -m CPU.cpu           # 整机演示：带指令跟踪的累加循环
 python -m CPU.test_cpu      # CPU 测试（含斐波那契等循环程序差分，约 3 秒）
 python -m ASM.test_asm      # 汇编器测试（311 项断言，瞬时）

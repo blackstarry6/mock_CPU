@@ -16,6 +16,11 @@ x86 的 INC 保全 CF、6502 的 INX 不碰 C 同款）之后，同一段程序�
 内存布局：32 位 A=0xC0~C3 / B=0xC4~C7 / 和=0xC8~CC（与 v2 一致，最高进位在尾）；
           64 位 0xD0~D7 / 0xD8~DF / 0xE0~E8；256 位 0x40~5F / 0x60~7F / 0x80~A0。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from CPU import isa
 from CPU.cpu import CPU
 

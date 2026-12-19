@@ -32,6 +32,11 @@
   6502 专页做栈的同款思路）后回归惯例端口 0xFE——本套件用 0xFE 跑全绿，
   正是那次修复的验收现场。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ASM.asm import assemble
 from CPU import isa
 from CPU.cpu import CPU

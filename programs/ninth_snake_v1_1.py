@@ -1,17 +1,32 @@
-"""贪吃蛇 v1.3——固定步长累加器（方案③），解决提速后"速度太快"问题。
+"""贪吃蛇 v1.1——修复防掉头双连转漏洞 + 死亡拍双重渲染，附三幕验收。
 
-v1.1/v1.2 的全部修复保留。v1.3 新增：
-- gate.py 提速后机器每拍仅 ~14ms，v1.2 的 sleep(0.12) 节奏过快（~7 FPS），
-  玩家反应不过来——与红警等老游戏在高速 CPU 上"AI 太快"同病根：
-  帧率绑定了游戏逻辑
-- 修法：**固定步长 + 累加器**——逻辑更新频率恒定（TICK_RATE 拍/秒），
-  机器全速干完一拍后休眠等待。游戏速度由常量 TICK_RATE 决定，
-  与机器执行速度完全解耦（换机器零调参）
-- 累加器本质是"时间银行"：真实时间存进去，攒够一步的份额就取出来执行
-  一步；确定性保留（每秒恰好 TICK_RATE 步，差分测试依然可靠）
+v1（ninth_snake.py，保持原样不动）的两个问题：
+1. 防掉头参照物是"最新意向 cur"而非"实际投喂方向"——同一采样窗口内
+   快速按两个键（如上行时 A+S）可让第二个键对照第一个幽灵转向通过
+   检查，机器实际收到 180° 反向 → 一拍撞死自己
+2. 死亡拍渲染两帧（循环内一帧 + 收尾一帧，内容完全相同）
 
-真玩模式：python ninth_snake_v1_3.py --play（WASD/方向键，默认 4 拍/秒）
+修复：
+1. 拆 cur 为 last_fed（上一拍实际投喂——防掉头的唯一参照，仅在投喂后
+   更新）+ pending（下一拍意向，可被按键随时更新）。防线只认"已执行"，
+   "意向转两次"骗不过"执行才走一步"
+2. run_tick 后若已停机直接 break，终局只出 final 一帧
+
+三幕验收（内嵌自校验）：
+  第一幕（回归）：v1.1 跑 v1 同一个 SCRIPT 的差分——机器侧零改动，
+                 合法输入下两版行为必须完全一致
+  第二幕（立此存照）：内联复刻 v1 旧防线（三行），喂 A+S——旧逻辑
+                 放行 180°，bug 文档化
+  第三幕（修复证明）：新防线逻辑测试 + 游戏级注入 A+S——'s' 被拦截、
+                 蛇存活继续走
+
+真玩模式：python ninth_snake_v1_1.py --play
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sys
 import time
 
@@ -323,42 +338,27 @@ def act3_fix_proof():
     return ok3a and ok3b
 
 
-TICK_RATE = 3                                # ★ 游戏节奏：3 拍/秒（改这里调速度）
-TICK_PERIOD = 1.0 / TICK_RATE                # 每拍 0.25 秒
-
-
 def play_game():
-    """真玩模式（v1.3：固定步长累加器）——机器全速执行、节拍由常量决定。"""
+    """真玩模式（修复版）：WASD/方向键。"""
     import msvcrt
     ram, cpu, poll = make_machine()
     settle(cpu, poll)
     last_fed = pending = "d"
     tick = 0
-    accumulator = 0.0                         # 时间银行：累积真实流逝时间
-    last_time = time.perf_counter()
     render(ram, cpu, tick, last_fed=last_fed, pending=pending)
     while not cpu.halted:
-        now = time.perf_counter()
-        accumulator += now - last_time        # ★ 存入真实流逝的时间
-        last_time = now
-
-        if accumulator >= TICK_PERIOD:        # ★ 攒够一步 → 执行一步
-            accumulator -= TICK_PERIOD
-            tick += 1
-            run_tick(ram, cpu, poll, *DIRS[pending])
-            last_fed = pending
-            if cpu.halted:
-                break
-            batch = []                        # 采样下一拍的按键
-            while msvcrt.kbhit():
-                k = msvcrt.getwch()
-                batch.append({"H": "w", "P": "s", "K": "a", "M": "d"}.get(k, k.lower()))
-            pending, _ = sample_keys(batch, last_fed, pending)
-            render(ram, cpu, tick, last_fed=last_fed, pending=pending)
-        else:
-            # 还没攒够一步：短暂休眠防空转（≤5ms，不影响键盘响应和时序精度）
-            time.sleep(min(TICK_PERIOD - accumulator, 0.005))
-
+        time.sleep(0.12)
+        batch = []
+        while msvcrt.kbhit():
+            k = msvcrt.getwch()
+            batch.append({"H": "w", "P": "s", "K": "a", "M": "d"}.get(k, k.lower()))
+        pending, _ = sample_keys(batch, last_fed, pending)
+        tick += 1
+        run_tick(ram, cpu, poll, *DIRS[pending])
+        last_fed = pending                    # ★ 投喂后才更新参照
+        if cpu.halted:
+            break                             # ★ 修复 2：不再双重渲染
+        render(ram, cpu, tick, last_fed=last_fed, pending=pending)
     render(ram, cpu, tick, final=True, last_fed=last_fed, pending=pending)
     print(f"游戏结束！最终分数 {ram.read(C_S)}，蛇长 {ram.read(C_L)}，共 {tick} 拍")
 

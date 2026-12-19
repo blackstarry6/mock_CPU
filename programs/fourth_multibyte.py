@@ -17,6 +17,11 @@
           和=0xB0~B1（最高进位在 0xB2），差=0xB4~B5（借位在 0xB6）
 寄存器：R0/R1 当前字节，R2 进/借位，R4 暂存 cin，R5/R6/R7 = 0/1/255
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from CPU import isa
 from CPU.cpu import CPU
 

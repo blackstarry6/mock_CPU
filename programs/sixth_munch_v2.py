@@ -8,6 +8,11 @@
 验收标准：两版各跑一遍，帧缓冲 0xC0~0xFF 的 64 字节必须完全相同；
 指令数从 547 降到 483（每格省 1 条，64 格共省 64 条）。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import time
 
 from CPU import isa

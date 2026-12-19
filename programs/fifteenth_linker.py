@@ -19,6 +19,11 @@
   python -m ASM.asm 驱动.asm --om driver.om         # 出驱动
   python -m ASM.link driver.om dec_io.om --run      # 链接 + 上机
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tempfile
 from pathlib import Path
 
@@ -46,7 +51,7 @@ CALL lfsr
 CALL print_dec
 HALT
 """
-LIB = (Path(__file__).resolve().parent / "ASM" / "dec_io.asm").read_text(encoding="utf-8")
+LIB = (Path(__file__).resolve().parent.parent / "ASM" / "dec_io.asm").read_text(encoding="utf-8")
 
 
 def check(name, got, want):

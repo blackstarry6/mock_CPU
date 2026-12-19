@@ -34,15 +34,18 @@ TESTS = ["CPU.test_cpu", "ASM.test_asm", "ASM.test_link", "ALU.test_alu",
          "COMB.test_comb", "SEQ.test_seq", "SEQ.test_register_file",
          "SEQ.test_pc", "MEM.test_ram"]
 
-PROGRAMS = ["first_program.py", "second_hello.py", "third_screen.py",
-            "fourth_multibyte.py", "fifth_division.py", "sixth_munch.py",
-            "seventh_corewar.py", "eighth_echo.py", "ninth_snake.py",
-            "tenth_acceptance.py", "eleventh_guess.py", "twelfth_jr.py",
-            "thirteenth_callr.py", "fourteenth_reladdr.py",
-            "fifteenth_linker.py"]
+PROGRAMS = ["programs/first_program.py", "programs/second_hello.py",
+            "programs/third_screen.py", "programs/fourth_multibyte.py",
+            "programs/fifth_division.py", "programs/sixth_munch.py",
+            "programs/seventh_corewar.py", "programs/eighth_echo.py",
+            "programs/ninth_snake.py", "programs/tenth_acceptance.py",
+            "programs/eleventh_guess.py", "programs/twelfth_jr.py",
+            "programs/thirteenth_callr.py", "programs/fourteenth_reladdr.py",
+            "programs/fifteenth_linker.py"]
 
-FOSSILS = ["fourth_multibyte_v2.py", "fourth_multibyte_v3.py", "sixth_munch_v2.py",
-           "ninth_snake_v1_1.py", "ninth_snake_v1_2.py", "ninth_snake_v1_3.py"]
+FOSSILS = ["programs/fourth_multibyte_v2.py", "programs/fourth_multibyte_v3.py",
+           "programs/sixth_munch_v2.py", "programs/ninth_snake_v1_1.py",
+           "programs/ninth_snake_v1_2.py", "programs/ninth_snake_v1_3.py"]
 
 
 def _run(label, argv, failures):

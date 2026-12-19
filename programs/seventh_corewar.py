@@ -23,6 +23,11 @@ Redcode 专为游戏设计的"PC 随复制前进"爬行。本机是绝对跳转 
   - 蠕虫引擎区被改写 → 轰炸机胜；轰炸机机体被改写 → 蠕虫胜
   - 走满 MAX_CYCLES 未分胜负 → 平局
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from CPU import isa
 from CPU.cpu import CPU
 from MEM.ram import RAM

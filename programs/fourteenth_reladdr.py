@@ -25,6 +25,11 @@ x86 LEA 同款）——位置无关写的基址原料。两半合璧，代码块
 
 运行：python fourteenth_reladdr.py
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ASM.asm import assemble
 from CPU.cpu import CPU
 

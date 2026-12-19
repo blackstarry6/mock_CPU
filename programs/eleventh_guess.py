@@ -24,6 +24,11 @@ tenth 教机器"说"数字（print_dec），本站教它"听"（parse_dec：读�
 压格（功能测试侥幸全绿，因为被压的是第二幕永不执行的 lfsr 死代码）：
 地图纪律比功能测试先看见碰撞。
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import os
 import sys
 
@@ -35,7 +40,7 @@ from MEM.ram import RAM
 MID = 0xE8          # 第二幕 mid 暂存格（寄存器满员，内存帮忙）
 SP_EMPTY = 0xFC     # 空栈哨兵（端口/栈分家后的惯例）
 
-LIB = open(os.path.join(os.path.dirname(__file__), "ASM", "dec_io.asm"),
+LIB = open(os.path.join(os.path.dirname(__file__), "..", "ASM", "dec_io.asm"),
            encoding="utf-8").read()
 
 

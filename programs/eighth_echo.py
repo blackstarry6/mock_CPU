@@ -14,6 +14,11 @@ write（0xFE 打字符）——输出三件套的镜像补全。设备冒充内�
   第一幕：回声——读 5 键各回显一次（验收 读口+写口+轮询+汇编器 四件套）
   第二幕：分支——按 '1' 回 A、按 '2' 回 B、按 'Q' 退出（输入驱动控制流）
 """
+# 驱动层脚本自举：脚本已归档 programs/ 子目录，Python 只把脚本目录挂进
+# sys.path——仓库根（CPU/ASM 等包的家）须显式补进路径（先于此文件的所有 import）
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ASM.asm import assemble
 from CPU.cpu import CPU
 from MEM.ram import RAM
