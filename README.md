@@ -134,6 +134,7 @@ CPU 476、工具环 ASM 311+52——底层全绿，上层失败只需查上层�
 
 ```bash
 python run_all.py           # 全量回归一键入口：9 套测试 + 全部示例程序（约 25 秒）
+python audit_counts.py      # 计数对账：文档里的数字 vs 机器实数（发布前必跑，约 15 秒）
 # 示例程序已归档 programs/ 子目录：python programs/xxx.py（run_all 内部即此形态）
 python -m CPU.cpu           # 整机演示：带指令跟踪的累加循环
 python -m CPU.test_cpu      # CPU 测试（含斐波那契等循环程序差分，约 3 秒）

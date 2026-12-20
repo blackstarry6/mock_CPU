@@ -1,4 +1,4 @@
-"""全量回归顶层入口：8 套测试 + 全部示例程序，一键跑完、如实报告。
+"""全量回归顶层入口：9 套测试 + 全部示例程序，一键跑完、如实报告。
 
 评审建议③落地：pytest 对本项目是静默空跑（测试都挂在 `if __name__`
 下、不按 pytest 收集惯例命名）——本文件是诚实的替代入口：真跑、
@@ -48,13 +48,23 @@ FOSSILS = ["programs/fourth_multibyte_v2.py", "programs/fourth_multibyte_v3.py",
            "programs/ninth_snake_v1_2.py", "programs/ninth_snake_v1_3.py"]
 
 
+def assertion_count(stdout):
+    """从套件输出取断言总数——取末次匹配：套件先打流水账、总账在最后一行。
+
+    独立成函数供 audit_counts.py 复用：文档计数对账与本入口读同一个数，
+    两处各解析一遍就可能各错一遍（计数漂移的又一个入口）。
+    """
+    m = re.findall(r"(\d+) 项断言", stdout or "")
+    return int(m[-1]) if m else None
+
+
 def _run(label, argv, failures):
     print(f"  运行中：{label} ...", flush=True)      # 先挂进度再跑：若挂死， frontier 在此
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     p = subprocess.run([sys.executable, *argv], capture_output=True,
                       text=True, encoding="utf-8", errors="replace", env=env)
-    m = re.findall(r"(\d+) 项断言", p.stdout or "")
-    count = f"（{m[-1]} 项断言）" if m else ""      # 取末次：套件先打流水账、总账在最后一行
+    n = assertion_count(p.stdout)
+    count = f"（{n} 项断言）" if n is not None else ""
     verdict = [l for l in (p.stdout or "").splitlines() if l.strip()][-3:]
     if p.returncode != 0 or re.search(r"失败\s*✗", p.stdout or "") \
             or any("失败" in l for l in verdict):
