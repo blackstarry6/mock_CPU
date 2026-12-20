@@ -155,6 +155,21 @@ def test_hostile():
         check("空链接·应报错", "未报错", "LinkError")
     except LinkError:
         check("空链接·LinkError", True, True)
+    # .org 模块态拒绝（12-21 评审②）：金标准适用域从 docstring 升格为
+    # 汇编期执法——.org 对绝对地址下令，模块态没有绝对地址，静默按
+    # "模块内偏移"解释会与拼接版语义分叉（table 落 基址+org 而非 org）
+    try:
+        assemble_module("HALT\n.org 0x40\ntable: .db 7\n")
+        check(".org 模块态·应报错", "未报错", "AsmError")
+    except AsmError as e:
+        check(".org 模块态·带行号与替代写法",
+              ("第 2 行" in str(e)) and ("模块态不支持 .org" in str(e))
+              and ("标号" in str(e)), True)
+    # 红绿对照：严格态同文本照常通过（.org 是严格态正当指令，tenth 系
+    # 帧缓冲烧写的用法不受影响）——HALT 头 + 垫零 + .db 7 落绝对 0x40
+    code = assemble("HALT\n.org 0x40\ntable: .db 7\n")
+    check(".org 严格态·照常落绝对地址",
+          (len(code), code[0x40]), (0x41, 7))
 
 
 # ---------- ⑤ PIC 空表活证据：纯相对模块链接器一个字节都不碰 ----------

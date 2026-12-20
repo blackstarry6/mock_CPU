@@ -24,7 +24,10 @@ isa.I_* 编码，不重复实现任何编码。程序映像从地址 0 开始。
                     填 0 占位，链接时 +解析地址）；相对指令
                     （JR/CALLR/LDR/ADR）引用外部标号 → 报错（偏移依赖
                     两模块间距离，汇编期算不出，mini 链接器不做
-                    跨模块相对）。严格态零变化：sink 默认 None，记账
+                    跨模块相对）；**.org 在模块态拒绝**（它对绝对地址
+                    下令，而模块态没有绝对地址——静默按模块内偏移
+                    解释会与拼接版分叉；顺序布局 + 标号可表达同样
+                    结构）。严格态零变化：sink 默认 None，记账/拦截
                     路径在 assemble() 里不可达。
 """
 import re
@@ -143,7 +146,7 @@ def _db_bytes(no, item):
 
 # ---------- 第一遍：定位（建符号表） ----------
 
-def _pass1(stmts):
+def _pass1(stmts, module_mode=False):
     symbols = {}
     lc = 0
     for st in stmts:
@@ -154,6 +157,13 @@ def _pass1(stmts):
         if st.mnemonic is None:
             continue
         if st.mnemonic == ".ORG":
+            if module_mode:
+                # 模块态没有绝对地址（基址链接时才定），.org 语义悬空——
+                # 静默按"模块内偏移"解释会与拼接版分叉，故在翻译第一步
+                # 拒绝（行号此刻还活着）。段化站（COFF）会给它新身份。
+                raise AsmError(f"第 {st.no} 行：模块态不支持 .org——地址由"
+                               f"链接器布局决定，顺序布局 + 标号可表达"
+                               f"同样的结构（如 'code…\\nmsg: .db 7'）")
             if len(st.ops) != 1:
                 raise AsmError(f"第 {st.no} 行：.org 恰需一个地址")
             addr = _num(st.no, st.ops[0])
@@ -253,12 +263,16 @@ def _operand(no, kind, tok, symbols, here=0, sink=None):
     return _num(no, tok)
 
 
-def _pass2(stmts, symbols, sink=None):
+def _pass2(stmts, symbols, sink=None, module_mode=False):
     out = []
     for st in stmts:
         if st.mnemonic is None:
             continue
         if st.mnemonic == ".ORG":
+            if module_mode:
+                raise AsmError(f"第 {st.no} 行：模块态不支持 .org——地址由"
+                               f"链接器布局决定，顺序布局 + 标号可表达"
+                               f"同样的结构（如 'code…\\nmsg: .db 7'）")
             addr = _num(st.no, st.ops[0])
             out.extend([0] * (addr - len(out)))     # 前进补零
             continue
@@ -284,13 +298,16 @@ def assemble_module(source, name="main"):
 
     code 里的字节全是模块内偏移语义（占位 0 或模块内标号偏移），
     链接器 link() 负责三步（布局/解析/回填）把它们装配成绝对映像。
-    .org 在模块态表示"模块内偏移定位"（链接后落 基址+org），与严格态
-    拼接语义有别——模块化时代的库（dec_io 等）不用 .org。
+    **模块态不支持 .org**（汇编期带行号拒绝）：.org 对绝对地址下令，
+    而模块态没有绝对地址（基址链接时才定）——静默按"模块内偏移"
+    解释会与拼接版语义分叉，故在翻译第一步拦截；顺序布局 + 标号
+    可表达同样的结构（"数据与代码分开住"留待 COFF 段化站给 .org
+    一个语义完整的新身份）。
     """
     stmts = _parse(source)
-    symbols = _pass1(stmts)
+    symbols = _pass1(stmts, module_mode=True)
     sink = _ModuleSink()
-    code = _pass2(stmts, symbols, sink)
+    code = _pass2(stmts, symbols, sink, module_mode=True)
     return ObjModule(name, code, symbols, sink.refs, sink.relocs)
 
 

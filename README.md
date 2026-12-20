@@ -36,7 +36,7 @@
     COFF 三件套教学缩影；JSON 文本打开即读，不冒充二进制 .o）
   - `link.py` 迷你链接器：布局/解析/回填三步（驱动在前 = 入口 0；
     "加法不覆盖"，相对字节零修补）
-  - `test_asm.py` 311 项（编码差分/标号/错误/端到端）+ `test_link.py` 53 项
+  - `test_asm.py` 311 项（编码差分/标号/错误/端到端）+ `test_link.py` 52 项
     （金标准差分：链接版与源码拼接版逐字节相同）；`example.asm`、
     `sub_demo.asm`（递归求和）、`pushpop_demo.asm`（PUSH/POP 阶乘）示例
   - `dec_io.asm` 十进制 I/O 程序库（div10 / print_dec / parse_dec / lfsr——
@@ -128,7 +128,7 @@ ADC/SBB 不是新电路，是同一加减法器换一个进位来源——C 标�
 ```
 
 测试金字塔：ALU 197 万项穷举打底，向上 COMB 109、SEQ 18+23+9、MEM 11、
-CPU 476、工具环 ASM 311+53——底层全绿，上层失败只需查上层。
+CPU 476、工具环 ASM 311+52——底层全绿，上层失败只需查上层。
 
 ## 运行（包结构：全部在项目根目录、用 -m 运行）
 
@@ -138,7 +138,7 @@ python run_all.py           # 全量回归一键入口：9 套测试 + 全部示
 python -m CPU.cpu           # 整机演示：带指令跟踪的累加循环
 python -m CPU.test_cpu      # CPU 测试（含斐波那契等循环程序差分，约 3 秒）
 python -m ASM.test_asm      # 汇编器测试（311 项断言，瞬时）
-python -m ASM.test_link     # 链接器测试（53 项断言，金标准差分，瞬时）
+python -m ASM.test_link     # 链接器测试（52 项断言，金标准差分，瞬时）
 python -m ASM.asm ASM/example.asm        # 汇编：打印机器码 + 反汇编
 python -m ASM.asm ASM/example.asm --run  # 汇编 + 上机执行（带跟踪）
 python -m ASM.asm ASM/sub_demo.asm --run # 递归求和演示（CALL/RET 硬件栈）
@@ -221,7 +221,10 @@ OS/360 原词；JSON 文本打开即读——真实 .o 是二进制 ELF/COFF 按
 本模块标号 → relocs（链接时 +基址）；绝对指令 × 外部标号 → refs（占位 0，
 链接时 +解析地址）；相对指令（JR/CALLR/LDR/ADR）→ 永不记账（偏移在同模块
 内算死，字节原样——PIC 的构建时活证据）；手写数字 → 不记账**（端口号
-0xFE 写的人说了算）。
+0xFE 写的人说了算）。**`.org` 在模块态带行号拒绝**——它对绝对地址下令，
+而模块没有绝对地址（基址链接时才定），静默按模块内偏移解释会与拼接版
+分叉；顺序布局 + 标号可表达同样结构（严格态 `assemble()` 里 .org 照常
+合法，帧缓冲烧写等惯用法不受影响）。
 
 `link()` 三步（OS/360 linkage editor 骨架）：① **布局**——按顺序首尾相接
 定基址，驱动在前（入口 = 首模块 = 地址 0，房子规则升格为入口语义），不垫
@@ -231,7 +234,7 @@ OS/360 原词；JSON 文本打开即读——真实 .o 是二进制 ELF/COFF 按
 位置地址) & 0xFF`（refs 加解析地址、relocs 加基址——"加法不覆盖"，与机器
 8 位加法器共享回绕语义）。总长超 256 → LinkError（地图纪律先行）。
 
-**金标准差分**（test_link 53 项之王的灵魂）：`link(驱动.om, dec_io.om)` 与
+**金标准差分**（test_link 52 项之王的灵魂）：`link(驱动.om, dec_io.om)` 与
 `assemble(驱动全文 + dec_io 全文)` **逐字节相同**——拼接版（严格态汇编器）
 与模块化装配（模块态 + 链接器）两条零共享代码路径殊途同归。
 
@@ -239,7 +242,7 @@ OS/360 原词；JSON 文本打开即读——真实 .o 是二进制 ELF/COFF 按
 python -m ASM.asm ASM/dec_io.asm --om dec_io.om   # 出库（"分发"）
 python -m ASM.asm 驱动.asm --om driver.om         # 出驱动
 python -m ASM.link driver.om dec_io.om [--run]    # 链接（+ 可直接上机）
-python -m ASM.test_link                           # 53 项断言（瞬时）
+python -m ASM.test_link                           # 52 项断言（瞬时）
 ```
 
 ## 关键约定
@@ -326,7 +329,7 @@ python -m ASM.test_link                           # 53 项断言（瞬时）
   零变化）；**金标准差分 = 与源码拼接版逐字节相同**；dec_io 升格字节库
   （.om 分发）；先行小站 test_cpu 四族手拼改 assemble() 生成（偏移不再
   人算，跨包边 7→8 显式上账）；run_all 顶层回归入口（评审建议③）；
-  测试 476+311+53 项全绿、21 程序回归零变化——**绑定时机四谱系集齐
+  测试 476+311+52 项全绿、21 程序回归零变化——**绑定时机四谱系集齐
   （编写时→翻译时→构建时→运行时），跨过 1960s 链接器线**
 - [ ] 阶段四余项：变长指令、多周期状态机、控制器完全微码化（sp_from——
   PUSH/POP/CALL/RET/RJ 手写特例塌缩进微码表）、硬件除法、Breakout/
