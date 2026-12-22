@@ -11,7 +11,7 @@ grep 审计只能抓"旧数字残留"，抓不住"当场写下的新数字"（�
   代码事实数   len(isa.MNEMONICS)、len(EXPECTED_EDGES)、len(run_all.TESTS)…
   文档现状     声明表的正则捕获组——只读声明过的位置
 
-**声明表只核"必须活着的计数"**：历史快照（路线图各站的"测试 430+266
+**声明表只核"必须活着的计数"**：历史快照（项目历程各站的"测试 430+266
 项"、示例小节里的"44→46 条"）按房子规则保留原数，不声明、不触碰。
 每条声明的 why 字段即"这是什么数"的文档。新增带计数的文档表述时，
 在这里加一条声明——忘记加不会误报，但那条数字就回到了无人看守状态
@@ -24,7 +24,8 @@ grep 审计只能抓"旧数字残留"，抓不住"当场写下的新数字"（�
 
 诚实的边界（本脚本管不到的，不假装覆盖）：
   · 代码内注释/文档串里的数字（如各文件首行的"46 条""9 套"）——声明表
-    只扫三份门面文档；代码注释的计数仍靠评审与人工 grep；
+    只扫四份门面文档（README、项目历程、指令手册、示例程序介绍）；代码
+    注释的计数仍靠评审与人工 grep；
   · 未声明的文档表述——声明表是白名单不是全文扫描（历史快照必须豁免），
     新写的带计数句子若忘记加声明，就回到了无人看守状态。
   这两个死角正是"自动化护栏 + 人工评审"必须并存的原因。
@@ -39,7 +40,7 @@ from CPU.test_cpu import EXPECTED_EDGES
 import run_all
 
 ROOT = Path(__file__).resolve().parent
-DOCS = ["README.md", "汇编指令介绍.md", "programs/示例程序介绍.md"]
+DOCS = ["README.md", "汇编指令介绍.md", "programs/示例程序介绍.md", "项目历程.md"]
 DOCS = [ROOT / d for d in DOCS]
 
 
@@ -69,7 +70,7 @@ def build_claims(c):
     n_step = n_test + n_prog + n_foss
     mn, edges = len(isa.MNEMONICS), len(EXPECTED_EDGES)
     alu_wan = alu // 10000                     # "197 万"：万位向下取整
-    R, M, P = DOCS
+    R, M, P, H = DOCS
     return [
         # ---- README·结构清单 ----
         (R, r"`isa\.py` 统一双字节指令编码、(\d+) 种助记符", [mn], "助记符数"),
@@ -78,6 +79,10 @@ def build_claims(c):
         (R, r"`test_link\.py` (\d+) 项", [lnk], "test_link 断言数"),
         (R, r"`test_alu\.py` 穷举测试（(\d+) 万项断言）", [alu_wan], "ALU 断言数（万）"),
         (R, r"跨包 import 仅 (\d+) 条", [edges], "跨包边数"),
+        (R, r"示例程序 (\d+) 个（first~fifteenth 现任 (\d+) \+ 化石 (\d+)）",
+         [n_prog + n_foss, n_prog, n_foss], "结构 programs/ 条"),
+        (R, r"全量回归一键入口（(\d+) 套测试 \+ (\d+) 个程序 = (\d+) 步）",
+         [n_test, n_prog + n_foss, n_step], "结构 run_all.py 条"),
         # ---- README·测试金字塔 ----
         (R, r"ALU (\d+) 万项穷举打底，向上 COMB (\d+)、SEQ (\d+)\+(\d+)\+(\d+)、MEM (\d+)",
          [alu_wan, comb, seq, rf, pc, ram], "金字塔：ALU/COMB/SEQ×3/MEM"),
@@ -101,19 +106,18 @@ def build_claims(c):
         # ---- 示例程序介绍·第十五小节（最新站的收尾句） ----
         (P, r"(\d+)\+(\d+)\+(\d+) 项全绿，(\d+) 程序回归零变化",
          [cpu, asm, lnk, n_prog + n_foss], "第十五站收尾句"),
-        # ---- 路线图·link.py 站（最新站行） ----
-        (R, r"测试 (\d+)\+(\d+)\+(\d+) 项全绿、(\d+) 程序回归零变化——\*\*绑定",
-         [cpu, asm, lnk, n_prog + n_foss], "路线图 link.py 站"),
+        # ---- 项目历程·link.py 站（最新站行；路线图全账 12-22 自 README 迁入） ----
+        (H, r"测试 (\d+)\+(\d+)\+(\d+) 项全绿、(\d+) 程序回归零变化——\*\*绑定",
+         [cpu, asm, lnk, n_prog + n_foss], "项目历程 link.py 站"),
     ]
 
 
-def main():
-    print("计数对账：实跑 9 套测试 + 现算代码事实 …", flush=True)
-    c = suite_counts()
-    for mod, n in c.items():
-        print(f"  {mod:<24} {n}")
-    claims = build_claims(c)
-    texts = {d: d.read_text(encoding="utf-8") for d in DOCS}
+def check(claims, texts):
+    """逐条对账并打印不过项，返回不过的条数。
+
+    独立成函数：变异测试（把文档数字改错 / 把表述删掉，看声明会不会变红）
+    在进程内喂改动过的 texts，走与正式运行同一段判据。
+    """
     bad = 0
     for doc, pat, wants, why in claims:
         m = re.search(pat, texts[doc])
@@ -127,6 +131,17 @@ def main():
             bad += 1
             print(f"  ✗ {name} —— 文档 {'+'.join(map(str, gots))}，"
                   f"实数 {'+'.join(map(str, wants))}")
+    return bad
+
+
+def main():
+    print("计数对账：实跑 9 套测试 + 现算代码事实 …", flush=True)
+    c = suite_counts()
+    for mod, n in c.items():
+        print(f"  {mod:<24} {n}")
+    claims = build_claims(c)
+    texts = {d: d.read_text(encoding="utf-8") for d in DOCS}
+    bad = check(claims, texts)
     n = len(claims)
     print(f"\n{n} 条计数声明，{n - bad} 过 {bad} 败")
     if bad:
