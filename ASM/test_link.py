@@ -242,6 +242,27 @@ def test_cross_relative():
         check("严格态消息·逐字保留", "未定义标号" in str(e), True)
 
 
+# ---------- ⑨ 命令行入口：链接错误打一行就退，不吐 traceback ----------
+
+def test_cli_error():
+    import os
+    import subprocess
+
+    with tempfile.TemporaryDirectory() as d:
+        drv, lib = Path(d) / "drv.om", Path(d) / "lib.om"
+        save(assemble_module("CALL pritn_dec\nHALT", "driver"), drv)
+        save(assemble_module(LIB, "dec_io"), lib)
+        p = subprocess.run(
+            [sys.executable, "-m", "ASM.link", str(drv), str(lib)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=str(Path(__file__).resolve().parent.parent),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    err = p.stderr.strip()
+    check("CLI 链接错误·退非零", p.returncode != 0, True)
+    check("CLI 链接错误·只打一行", len(err.splitlines()) if err else 0, 1)
+    check("CLI 链接错误·点名未定义的符号", "pritn_dec" in err, True)
+
+
 def main():
     for name, fn in [
         ("金标准差分", test_gold_standard),
@@ -252,6 +273,7 @@ def main():
         ("奇长度模块", test_odd_len),
         ("序列化往返", test_roundtrip),
         ("跨模块相对拒绝", test_cross_relative),
+        ("命令行入口", test_cli_error),
     ]:
         fn()
         print(f"  {name} 完成")

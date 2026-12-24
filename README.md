@@ -31,12 +31,12 @@
   - `asm.py` 两遍扫描：标号自动解析、`.org`/`.db` 伪指令、CLI（`--run` 上机、`--om` 出目标模块）；`assemble_module()` 模块态——外部标号记 refs、本模块绝对引用记 relocs、相对指令永不记账
   - `objfmt.py` 目标模块格式 .om（code/symbols/refs/relocs 四件——COFF 三件套教学缩影；JSON 文本打开即读，不冒充二进制 .o）
   - `link.py` 迷你链接器：布局/解析/回填三步（驱动在前 = 入口 0；"加法不覆盖"，相对字节零修补）
-  - `test_asm.py` 311 项（编码差分/标号/错误/端到端）+ `test_link.py` 52 项（金标准差分：链接版与源码拼接版逐字节相同）；`example.asm`、`sub_demo.asm`（递归求和）、`pushpop_demo.asm`（PUSH/POP 阶乘）示例
+  - `test_asm.py` 314 项（编码差分/标号/错误/端到端/命令行入口）+ `test_link.py` 55 项（金标准差分：链接版与源码拼接版逐字节相同）；`example.asm`、`sub_demo.asm`（递归求和）、`pushpop_demo.asm`（PUSH/POP 阶乘）示例
   - `dec_io.asm` 十进制 I/O 程序库（div10 / print_dec / parse_dec / lfsr——项目第一个库文件：源码拼接与 .om 目标码分发双轨）
 - `programs/` — 示例程序 21 个（first~fifteenth 现任 15 + 化石 6）：阶乘 → Hello → 帧缓冲 → 多字节运算 → 软件除法 → XOR 花纹 → Core War → 回声机 → 贪吃蛇 → 验收排序 → 猜数字 → JR / CALLR / LDR+ADR（位置无关三站）→ 多模块链接；逐个小节与翻车现场见 [programs/示例程序介绍.md](programs/示例程序介绍.md)
 - `Documents/` — 建塔编年史：0-架构四快照与历程、各包目录的工作记录、指令集生长期八章
-- `run_all.py` 全量回归一键入口（9 套测试 + 21 个程序 = 30 步）
-- `audit_counts.py` 计数对账（文档里的数字 vs 机器实数——实跑现算，不手抄）
+- `run_all.py` 全量回归一键入口（9 套测试 + 21 个程序 = 30 步），收尾做计数对账（`--no-audit` 可跳过）
+- `audit_counts.py` 计数对账的声明表（文档里的数字 vs 实数——由 run_all 收尾调用，不单独运行）
 
 ## 架构与数据通路
 
@@ -83,20 +83,19 @@ RF.read（门级 MUX 译码选择）─A,B→ ALU ─结果+标志┤
      │ 程序 0x00~（PC 启动位）
 ```
 
-测试金字塔：ALU 197 万项穷举打底，向上 COMB 109、SEQ 18+23+9、MEM 11、CPU 476、工具环 ASM 311+52——底层全绿，上层失败只需查上层。
+测试金字塔：ALU 197 万项穷举打底，向上 COMB 109、SEQ 18+23+9、MEM 11、CPU 476、工具环 ASM 314+55——底层全绿，上层失败只需查上层。
 
 ## 运行（包结构：全部在项目根目录、用 -m 运行）
 
 运行环境：Python 3.7+，只用标准库、零第三方依赖；开发与测试在 Windows + Python 3.12 上进行，其他系统与更低版本未实测（代码里唯一的平台专有模块是贪吃蛇 `--play` 用的 `msvcrt`，其余路径不依赖它）。以下命令都在项目根目录执行：
 
 ```bash
-python run_all.py           # 全量回归一键入口：9 套测试 + 全部示例程序（约 25 秒）
-python audit_counts.py      # 计数对账：文档里的数字 vs 机器实数（发布前必跑，约 15 秒）
+python run_all.py           # 全量回归一键入口：9 套测试 + 全部示例程序 + 计数对账（约 25 秒）
 # 示例程序已归档 programs/ 子目录：python programs/xxx.py（run_all 内部即此形态）
 python -m CPU.cpu           # 整机演示：带指令跟踪的累加循环
 python -m CPU.test_cpu      # CPU 测试（含斐波那契等循环程序差分，约 3 秒）
-python -m ASM.test_asm      # 汇编器测试（311 项断言，瞬时）
-python -m ASM.test_link     # 链接器测试（52 项断言，金标准差分，瞬时）
+python -m ASM.test_asm      # 汇编器测试（314 项断言，瞬时）
+python -m ASM.test_link     # 链接器测试（55 项断言，金标准差分，瞬时）
 python -m ASM.asm ASM/example.asm        # 汇编：打印机器码 + 反汇编
 python -m ASM.asm ASM/example.asm --run  # 汇编 + 上机执行（带跟踪）
 python -m ASM.asm ASM/sub_demo.asm --run # 递归求和演示（CALL/RET 硬件栈）
@@ -150,12 +149,12 @@ HALT 停机；0xF8 预留 DIV
 从此告别手算跳转地址——三个示例程序曾栽过的坑（地址 +2 事故）由机器数数根除。
 
 ```bash
-python -m ASM.test_asm                     # 311 项断言（瞬时）
+python -m ASM.test_asm                     # 314 项断言（瞬时）
 python -m ASM.asm ASM/example.asm          # 翻译：机器码 + 反汇编对照
 python -m ASM.asm ASM/example.asm --run    # 翻译 + 上机执行（带跟踪）
 ```
 
-测试四层：与 `isa.I_*` 的**编码差分**（46 助记符）、标号与伪指令、错误用例（含行号专项）、**端到端**（汇编 → 上机 → 与 Python 对账：阶乘 120、累加 15、CALLR 搬迁照活）。示例源码见 `ASM/example.asm`。
+测试五层：与 `isa.I_*` 的**编码差分**（46 助记符）、标号与伪指令、错误用例（含行号专项）、**命令行入口**（翻译出错只打一行、退非零）、**端到端**（汇编 → 上机 → 与 Python 对账：阶乘 120、累加 15、CALLR 搬迁照活）。示例源码见 `ASM/example.asm`。
 
 ## 多模块链接（ASM/objfmt.py + ASM/link.py）
 
@@ -176,13 +175,13 @@ python -m ASM.asm ASM/example.asm --run    # 翻译 + 上机执行（带跟踪�
 2. **解析**——合并符号表，重名指名两个模块、typo 引用在链接期抓（行号已随汇编结束消失，真实 ld 的 "undefined reference" 同样无行号——错误分层是史实分工）；
 3. **回填**——**一种数学**：`字节 = (字节 + 位置地址) & 0xFF`（refs 加解析地址、relocs 加基址——"加法不覆盖"，与机器 8 位加法器共享回绕语义）。总长超 256 → LinkError（地图纪律先行）。
 
-**金标准差分**（test_link 52 项之王的灵魂）：`link(驱动.om, dec_io.om)` 与 `assemble(驱动全文 + dec_io 全文)` **逐字节相同**——拼接版（严格态汇编器）与模块化装配（模块态 + 链接器）两条零共享代码路径殊途同归。
+**金标准差分**（test_link 55 项之王的灵魂）：`link(驱动.om, dec_io.om)` 与 `assemble(驱动全文 + dec_io 全文)` **逐字节相同**——拼接版（严格态汇编器）与模块化装配（模块态 + 链接器）两条零共享代码路径殊途同归。
 
 ```bash
 python -m ASM.asm ASM/dec_io.asm --om dec_io.om   # 出库（"分发"）
 python -m ASM.asm 驱动.asm --om driver.om         # 出驱动
 python -m ASM.link driver.om dec_io.om [--run]    # 链接（+ 可直接上机）
-python -m ASM.test_link                           # 52 项断言（瞬时）
+python -m ASM.test_link                           # 55 项断言（瞬时）
 ```
 
 ## 关键约定

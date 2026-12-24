@@ -79,7 +79,10 @@ if __name__ == "__main__":
         print("用法：python -m ASM.link 驱动.om 库.om [库2.om …] [--run]")
         sys.exit(2)
 
-    image = link(*(load(p) for p in files))
+    try:
+        image = link(*(load(p) for p in files))
+    except LinkError as e:         # 链接错误：打一行就退，不吐 traceback
+        sys.exit(f"链接错误：{e}")
 
     if run:
         from CPU.cpu import CPU

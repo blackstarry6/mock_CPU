@@ -263,16 +263,12 @@ def _operand(no, kind, tok, symbols, here=0, sink=None):
     return _num(no, tok)
 
 
-def _pass2(stmts, symbols, sink=None, module_mode=False):
+def _pass2(stmts, symbols, sink=None):
     out = []
     for st in stmts:
         if st.mnemonic is None:
             continue
         if st.mnemonic == ".ORG":
-            if module_mode:
-                raise AsmError(f"第 {st.no} 行：模块态不支持 .org——地址由"
-                               f"链接器布局决定，顺序布局 + 标号可表达"
-                               f"同样的结构（如 'code…\\nmsg: .db 7'）")
             addr = _num(st.no, st.ops[0])
             out.extend([0] * (addr - len(out)))     # 前进补零
             continue
@@ -307,7 +303,7 @@ def assemble_module(source, name="main"):
     stmts = _parse(source)
     symbols = _pass1(stmts, module_mode=True)
     sink = _ModuleSink()
-    code = _pass2(stmts, symbols, sink, module_mode=True)
+    code = _pass2(stmts, symbols, sink)
     return ObjModule(name, code, symbols, sink.refs, sink.relocs)
 
 
@@ -349,14 +345,20 @@ if __name__ == "__main__":
         from . import objfmt
 
         with open(args[0], encoding="utf-8") as f:
-            mod = assemble_module(f.read(), name=Path(om_out).stem)
+            try:
+                mod = assemble_module(f.read(), name=Path(om_out).stem)
+            except AsmError as e:      # 翻译错误：打一行就退，不吐 traceback
+                sys.exit(f"汇编错误：{e}")
         objfmt.save(mod, om_out)
         print(f"{args[0]} → {om_out}：{len(mod.code)} 字节，"
               f"符号 {len(mod.symbols)}，外部引用 {len(mod.refs)}，"
               f"重定位点 {len(mod.relocs)}")
         sys.exit(0)
 
-    code = assemble_file(args[0])
+    try:
+        code = assemble_file(args[0])
+    except AsmError as e:          # 翻译错误：打一行就退，不吐 traceback
+        sys.exit(f"汇编错误：{e}")
 
     if run:
         from CPU.cpu import CPU

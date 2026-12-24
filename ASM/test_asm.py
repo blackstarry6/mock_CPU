@@ -346,6 +346,28 @@ def test_end_to_end():
     check("★PIC 块搬迁·老家无损", (cpu2.ram.read(SLOT), cpu2.halted), (0, True))
 
 
+# ---------- ⑤ 命令行入口：翻译错误打一行就退，不吐 traceback ----------
+
+def test_cli_error():
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "bad.asm"
+        src.write_text(".org 0x40\nLDI R0, #1\n", encoding="utf-8")     # 模块态不支持 .org
+        p = subprocess.run(
+            [sys.executable, "-m", "ASM.asm", str(src), "--om", str(Path(d) / "bad.om")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=str(Path(__file__).resolve().parent.parent),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    err = p.stderr.strip()
+    check("CLI 翻译错误·退非零", p.returncode != 0, True)
+    check("CLI 翻译错误·只打一行", len(err.splitlines()) if err else 0, 1)
+    check("CLI 翻译错误·无 traceback", "Traceback" in err, False)
+
+
 def main():
     for name, fn in [
         ("编码差分", test_encode_diff),
@@ -353,6 +375,7 @@ def main():
         ("标号改名不变性", test_label_rename),
         ("错误用例", test_errors),
         ("端到端上机", test_end_to_end),
+        ("命令行入口", test_cli_error),
     ]:
         fn()
         print(f"  {name} 完成")
